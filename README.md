@@ -24,11 +24,6 @@
 [下载安装](https://github.com/ShuangziG/maibot-body-emulator/releases/latest) · [使用手册](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/使用手册.md) · [配置指南](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/配置指南.md) · [状态 API](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/只读状态API.md) · [更新日志](https://github.com/ShuangziG/maibot-body-emulator/blob/main/CHANGELOG.md)
 
 </div>
-<p align="center">
-  <img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card.png" width="360" alt="麦麦身体-健康手环卡片">
-</p>
-
-<p align="center"><sub>会话里 <code>/body</code> 发出来的就是这张：六个核心体征、大钟与天气、体感条，以及健康 / 睡眠 / 月经三个进度环。</sub></p>
 
 
 > **第一次启用插件联动功能后，需重启 MaiBot 本体。**
@@ -168,6 +163,12 @@
 ## 五、怎么跟她互动
 
 三个入口：`body_state` 读身体状态、`body_eat` 记账吃喝、`/body` 在会话里出**健康手环卡片**；另有首页卡 `麦麦的健康手环`。
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card.png" width="520" alt="麦麦身体-健康手环卡片">
+</p>
+
+<p align="center"><sub>在会话里发 <code>/body</code>，她回的就是这张卡片：左边六个体征格子，右边大钟与天气，下面体感条、消化与睡眠，最底部是月经周期；健康 / 睡眠 / 月经各有一个进度环。</sub></p>
 
 `body_eat` 只在「允许聊天喂食」开启时进常驻工具表。关掉这一项，它会被降为 deferred（模型需要
 `tool_search` 才能发现，参数说明也不再占每次请求的上下文）——省下约 250 token/次，且不影响任何
