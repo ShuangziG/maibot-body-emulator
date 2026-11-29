@@ -24,8 +24,14 @@
 [下载安装](https://github.com/ShuangziG/maibot-body-emulator/releases/latest) · [使用手册](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/使用手册.md) · [配置指南](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/配置指南.md) · [状态 API](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/只读状态API.md) · [更新日志](https://github.com/ShuangziG/maibot-body-emulator/blob/main/CHANGELOG.md)
 
 </div>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card.png" width="360" alt="麦麦身体-健康手环卡片">
+</p>
 
-> **启用插件联动功能后，需重启 MaiBot 本体。**
+<p align="center"><sub>会话里 <code>/body</code> 发出来的就是这张：六个核心体征、大钟与天气、体感条，以及健康 / 睡眠 / 月经三个进度环。</sub></p>
+
+
+> **第一次启用插件联动功能后，需重启 MaiBot 本体。**
 >
 > 联动开关只在插件加载时读取一次。在 WebUI 里打开「启用联动」后若不重启，
 > 两边插件都显示正常却互不通讯——身体拿不到麦生活的作息与日程。
@@ -45,15 +51,37 @@
 | 页面 | 内容 |
 | --- | --- |
 | **麦麦此刻的身体** | 身体时钟、8 项核心体征、8 项体感、状态自述、吃过什么、事件流、近 24 小时曲线、睡眠卡片（含整夜分期图） |
+| **健康手环卡片** | `/body` 在会话里发的那张图：6 个体征格子、大钟与天气、体感条、健康 / 睡眠 / 月经三个进度环；深/浅色与两种尺寸在 `[card]` 里切 |
 | **体征与睡眠统计** | 6 / 12 / 24 / 48 小时生理曲线、事件流、采样回放（四个区块均可收起），以及最近 7 夜逐夜分期图与日/周/月/年睡眠统计 |
 | **内脏与食物库** | 实时 ECG 心电与 EEG 脑电仿真、29 个分组共 160 项指标、326 种食物库（可搜索 / 筛选 / 排序）、各餐段的候选菜单 |
-| **血液与生活习惯**（v1.4.0 新增） | 血容量与红细胞分账、血红蛋白与携氧、铁与血小板、白细胞三分类与炎症指标、膳食营养结构与质量分、16 项生活习惯判定 |
+| **血液与生活习惯** | 血容量与红细胞分账、血红蛋白与携氧、铁与血小板、白细胞三分类与炎症指标、膳食营养结构与质量分、16 项生活习惯判定 |
 
 四个页面都是单文件内联 HTML/CSS/JS，不引用 CDN、不发外部请求，**断网也能正常显示**。
 
-<img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/now.png" width="880" alt="麦麦此刻的身体">
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-now.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-now.png" width="430" alt="麦麦此刻的身体"></a><br>
+      <sub><b>麦麦此刻的身体</b> · 身体时钟、8 项体征、体感、睡眠结构、月经、胃里的东西、事件流与近 24 小时曲线</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-timeline.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-timeline.png" width="430" alt="体征与睡眠统计"></a><br>
+      <sub><b>体征与睡眠统计</b> · 全天曲线、日/周/月/年睡眠统计、最近 7 夜分期图、事件流与采样回放（可收起）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-organs.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-organs.png" width="430" alt="内脏与食物库"></a><br>
+      <sub><b>内脏与食物库</b> · ECG / EEG 仿真波形、按器官分组的生理字段、可搜索排序的食物库与三餐候选池</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-vitals.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-vitals.png" width="430" alt="血液与生活习惯"></a><br>
+      <sub><b>血液与生活习惯</b> · 血容量与红细胞分账、免疫与炎症、膳食营养结构与质量分、16 项生活习惯判定</sub>
+    </td>
+  </tr>
+</table>
 
-图：「麦麦此刻的身体」页面 —— 8 项核心体征、体感条、胃内容物、最近事件，以及近 24 小时曲线与整夜睡眠分期图。
+<p align="center"><sub>点击任意一张看原尺寸；每一页的区块与字段说明见 <a href="docs/WebUI页面说明.md">WebUI 页面说明</a>。</sub></p>
 
 
 ---
@@ -139,7 +167,7 @@
 
 ## 五、怎么跟她互动
 
-三个入口：`body_state` 读身体状态、`body_eat` 记账吃喝、`/body` 在会话里出状态图；另有首页卡 `麦麦此刻的身体`。
+三个入口：`body_state` 读身体状态、`body_eat` 记账吃喝、`/body` 在会话里出**健康手环卡片**；另有首页卡 `麦麦的健康手环`。
 
 `body_eat` 只在「允许聊天喂食」开启时进常驻工具表。关掉这一项，它会被降为 deferred（模型需要
 `tool_search` 才能发现，参数说明也不再占每次请求的上下文）——省下约 250 token/次，且不影响任何
@@ -184,7 +212,7 @@
 | 日程引擎 | **麦织填 `weave`，麦生活填 `life`**。填错则联动一直失败、身体退回独立运行。 |
 | 同步作息 | 跟着日程的睡/醒走；关掉就只按内置昼夜节律。 |
 | 同步三餐 | 打开后三餐时刻和餐段由日程定；日程摘要里点名的食物会被识别写入。同一顿饭只触发一次，跨重启不重复。 |
-| 体征注入对话 | 宿主请求模型前，把当前生理状态压成一句「【你此刻的身体】…」拼进系统消息。**只在有异常项时才注入**，全都正常时不花 token。 |
+| 体征注入对话 | 宿主请求模型前，把当前生理状态压成一句「【你此刻的身体】…」拼进系统消息。**只在有异常项时才注入**，全都正常时不花 token。v1.4.1 起**回复侧也会收到一句身体自述**（不含心率血压血糖），私聊默认开、群聊默认关。 |
 | 时钟对齐 | 拿日程的钟点校正仿真时间。**仅麦生活**。 |
 | 病危时通知麦生活 | 住院或首次濒危时交给它一条主动联系的由头。**仅麦生活**。 |
 
@@ -232,7 +260,8 @@
 
 **生理仿真本身零模型调用。**
 
-**体征注入不调模型，但会加长上下文**：只有命中异常项时才出现，量级几十到二百 token。
+**体征注入不调模型，但会加长上下文**：只有命中异常项时才出现，量级几十到二百 token；
+回复侧那份约 60 字（不带体征数字），每条回复都会带上。
 
 **「允许聊天喂食」默认关闭**，这条路径会把聊天内容写进生理模型，属于要用户主动开启的能力。
 保持它关闭、且不启用「同步三餐」，插件就是纯本地程序。
@@ -341,6 +370,7 @@ v1.3.1 的常数校核见 **[文献校核](https://github.com/ShuangziG/maibot-b
 | [更新日志](https://github.com/ShuangziG/maibot-body-emulator/blob/main/CHANGELOG.md) | 每个版本改了什么 |
 | [使用手册](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/使用手册.md) | 安装、互动、故障排查、常见问题 |
 | [配置指南](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/配置指南.md) | 全部配置项与默认值 |
+| [WebUI 页面说明](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/WebUI页面说明.md) | 四个页面的区块、字段、查询与交互逐项说明 |
 | [状态 API](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/只读状态API.md) | 给其他插件的接口契约 |
 | [内分泌系统总表](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/内分泌系统总表.md) | 56 条激素、50 个受体的器官归属 |
 | [更新报告 v1.3.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.3.1.md) | 本版的改动、验证与边界 |
