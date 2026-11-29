@@ -834,3 +834,38 @@ The Acute Effects of Alcohol on Sleep Architecture in Late Adolescence. *Alcohol
   *Different Intensities of Evening Exercise on Sleep* 的检索摘要（**二手**）。
 
 **用于**：`_advance_stage` 的运动加深慢波（+20% / +10%）与入睡提前（−8 / −4 分钟）。
+
+---
+
+## [R66] 成人推荐睡眠时长（联合共识声明）
+Watson NF, Badr MS, Belenky G, et al. Recommended Amount of Sleep for a Healthy Adult:
+A Joint Consensus Statement of the American Academy of Sleep Medicine and Sleep Research Society.
+*Sleep*. 2015 Jun 1;38(6):843-844. doi:10.5665/sleep.4716 PMID 26039963.
+
+**查阅方式**：共识声明（一手），刊于 Sleep，作者为 AASM 与 SRS 联合工作组。
+**取用内容**：健康成人每晚推荐 **7~9 小时**。
+**用于**：「体征与睡眠统计」页的「日均睡眠」判读区间（偏短 / 正常 / 偏长）。
+**诚实标注**：这是**人群推荐区间**，不是个体处方；本页只把它当展示用的参考带，不参与睡眠质量评分。
+
+## [R67] 健康成人睡眠结构的规范值（meta 分析）
+Ohayon MM, Carskadon MA, Guilleminault C, Vitiello MV. Meta-analysis of quantitative sleep
+parameters from childhood to old age in healthy individuals: developing normative sleep values
+across the human lifespan. *Sleep*. 2004;27(7):1255-1273. doi:10.1093/sleep/27.7.1255 PMID 15683140.
+
+**查阅方式**：meta 分析（一手），摘要与规范值表可查。
+**取用内容**：健康成人 **N3（深睡）约占 TST 的 13~23%**、**REM 约占 20~25%**、
+N1+N2（合称浅睡）约占 50~65%。
+**用于**：分期圆环的三条判读带（深睡 / 浅睡 / 快速眼动）。
+**诚实标注**：原文按年龄段分层给出规范值，本模型取的是**成年段的合并区间并做了取整**，
+判读带因此是「工程化的区间」，不是逐岁阈值；比例本身由引擎的 `_advance_stage` 推出来。
+
+## [R68] 睡眠效率 85% 这一界值（**工程阈值，非单一文献**）
+**状态：工程取值，不是文献结论。**
+
+临床睡眠医学与睡眠卫生材料普遍以 **睡眠效率（TST / 在床时间）≥85%** 作为「效率正常」的
+常用界值，PSQI 成分与 AASM 判读习惯都围绕这个量级；但本模型**没有锁定某一篇原始文献**，
+因此不把它写成引用结论。
+
+**用于**：「睡眠效率」一行的参考值与判读。
+**诚实标注**：这一行在页面上照常显示参考值与判读，但它与 [R66]/[R67] 不同 ——
+前者是工程阈值，后两者有明确出处。评分（`_settle_sleep` 的效率分）另有自己的口径，不读这条。

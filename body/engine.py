@@ -508,6 +508,12 @@ class BodyEngine:
     sleep_bout_gap_tolerance_hours: float = 0.5
     # 近 7 日统计窗口
     sleep_week_window_days: float = 7.0
+    # 按夜留档保留多久（2026-11-29 v1.4.1）。sleep_nights 只管近 7 日，
+    # 「体征与睡眠统计」页的月/年统计要从 sleep_days 里取，故单独给一个窗口。
+    # 365 天 = 年统计能跨年对比；每夜一条几十到几百字节，一年量级很小。
+    sleep_archive_days: float = 365.0
+    # 留档条数兜底（防止一天几十次午睡这种病态数据把存档撑爆）
+    SLEEP_DAYS_MAX = 1600
 
     # 周期内各阶段的相对占比（浅睡 / 深睡 / REM）。周期序号越大，深睡越少、
     # REM 越多 —— 用两组系数在 cycle_profile() 里按周期线性插值。
@@ -630,6 +636,7 @@ class BodyEngine:
                 s.cycle_pos = 0.0
             else:
                 # 仍然清醒：强制保持清醒态，累计清醒时长
+                self._close_open_segment()
                 s.sleeping = False
                 s.sleep_stage = "awake"
                 s.sleep_depth = approach_tau(s.sleep_depth, 0.0, dt, 60.0)
@@ -719,6 +726,7 @@ class BodyEngine:
             # 醒来过程
             s.sleep_depth = approach_tau(s.sleep_depth, 0.0, dt, 300.0)
             if s.sleep_depth <= 0.5:
+                self._close_open_segment()
                 s.sleeping = False
                 s.sleep_stage = "awake"
                 # 2026-11-16：醒来不再立即结算，只标记 bout 的「最后清醒时刻」。
@@ -1291,6 +1299,9 @@ class BodyEngine:
             # "睡眠分期"行，把真正要看的事件（进食、排尿、醒来）刷掉了。
             # 分期本身是**连续量**，该画成图（见 WebUI 的夜间分期条），
             # 不该当离散事件记录。故此处只推进状态、不发事件。
+            # 2026-11-29（v1.4.1）：切段时记一条分段，供「体征与睡眠统计」页
+            # 画逐夜分期图。这是一笔纯状态账，同样不发事件。
+            self._track_stage_segment(new_stage)
             s.sleep_stage = new_stage
 
         # 深度跟随阶段，但不硬切（30 秒一阶过渡，避免心率阶跃）
@@ -1383,6 +1394,8 @@ class BodyEngine:
                 "quality": 0.0, "efficiency": 0.0,
                 "light_h": 0.0, "deep_h": 0.0, "rem_h": 0.0,
                 "wakes": 0, "bouts": 0, "cycles": 0,
+                # 2026-11-29（v1.4.1）：同一夜多段 bout 的分期分段按时间拼起来
+                "segments": [],
             }
             nights.append(cur)
 
@@ -1407,8 +1420,213 @@ class BodyEngine:
         cur["start_t"] = min(float(cur.get("start_t", s.t)), float(bout.get("start_t", s.t)))
         cur["end_t"] = max(float(cur.get("end_t", s.t)), float(bout.get("end_t", s.t)))
 
+        # 2026-11-29（v1.4.1）：把本段 bout 的分期分段并进这一夜。
+        segs = cur.get("segments")
+        if not isinstance(segs, list):
+            segs = []
+        for item in (bout.get("segments") or []):
+            if isinstance(item, (list, tuple)) and len(item) == 3:
+                segs.append([str(item[0]), float(item[1]), float(item[2])])
+        cur["segments"] = segs[-1200:]
+
         s.sleep_nights = nights
         return cur
+
+    # ---- 按夜留档（2026-11-29 v1.4.1）----
+    #
+    # 三笔账的分工，改这里前先读清楚：
+    #   sleep_bouts   —— 连续睡眠区间，7 天窗口，睡眠债与近 7 日质量用；
+    #   sleep_nights  —— 把 bout 按「夜」合账，7 天窗口，'最近一夜' 卡片用；
+    #   sleep_days    —— 本函数写入的长留档（365 天），逐夜图谱与周/月/年统计用。
+    # 为什么不让 sleep_nights 直接留 365 天：它被 _recompute_sleep_week 按 7 天
+    # 裁剪，改它会连带改变「近 7 日合格夜数」的口径，属于牵连面过大的改动。
+
+    def _close_open_segment(self) -> None:
+        """给当前开着的分期分段封口（清醒不画段：段间的空隙就是清醒）。
+
+        没有这一步，夜里醒来那段时间会被上一段分期"顺带"覆盖 —— 实测
+        分段合计会比真实睡眠多出半小时以上。
+        """
+        s = self.s
+        segs = getattr(s, "sleep_bout_segments", None)
+        if isinstance(segs, list) and segs and isinstance(segs[-1], dict):
+            if float(segs[-1].get("end_t", 0.0) or 0.0) <= 0.0:
+                segs[-1]["end_t"] = float(s.t)
+
+    def _track_stage_segment(self, stage: str) -> None:
+        """记录一次分期切换（2026-11-29）。
+
+        只在阶段**真的变化**时调用，因此这里只做两件事：关掉上一段、开一段新的。
+        'awake' 不单独成段 —— 段与段之间的空隙就是清醒，结算时按空隙推算。
+        """
+        s = self.s
+        segs = getattr(s, "sleep_bout_segments", None)
+        if not isinstance(segs, list):
+            segs = []
+        now = float(s.t)
+        last = segs[-1] if segs and isinstance(segs[-1], dict) else None
+        if last is not None and float(last.get("end_t", 0.0) or 0.0) <= 0.0:
+            last["end_t"] = now
+        if stage in ("light", "deep", "rem"):
+            segs.append({"stage": stage, "start_t": now, "end_t": 0.0})
+        # 兜底：一夜最多几百段，超了丢最老的，避免病态数据把存档撑大
+        s.sleep_bout_segments = segs[-600:]
+
+    @staticmethod
+    def _normalize_segments(segs, t0: float, t1: float) -> list:
+        """统一成 [[stage, 绝对起, 绝对止], ...]，裁到 [t0,t1] 并丢掉不足 1 分钟的碎片。"""
+        out: list = []
+        for item in (segs or []):
+            if isinstance(item, (list, tuple)) and len(item) == 3:
+                st, a, b = str(item[0]), float(item[1] or 0.0), float(item[2] or 0.0)
+            elif isinstance(item, dict):
+                st = str(item.get("stage") or "")
+                a = float(item.get("start_t") or 0.0)
+                b = float(item.get("end_t") or 0.0)
+            else:
+                continue
+            if st not in ("light", "deep", "rem") or b <= a:
+                continue
+            a = max(a, t0)
+            b = min(b, t1)
+            if b - a < 60.0:
+                continue
+            out.append([st, round(a, 1), round(b, 1)])
+        out.sort(key=lambda x: x[1])
+        return out[-1500:]
+
+    def _finalize_bout_segments(self, t0: float, t1: float) -> list:
+        """把当前 bout 的分段收口。
+
+        结算发生时最后一段分期还开着（end_t=0），必须先以结算时刻封口 ——
+        直接丢给 _normalize_segments 会因为 b<=a 被当成无效段扔掉，
+        实测每夜因此少算 20~30 分钟（首次回归 6.66h vs 7.11h 就是它）。
+        """
+        s = self.s
+        closed: list = []
+        for item in (getattr(s, "sleep_bout_segments", None) or []):
+            if isinstance(item, dict):
+                closed.append([
+                    str(item.get("stage") or ""),
+                    float(item.get("start_t") or 0.0),
+                    float(item.get("end_t") or 0.0) or float(t1),
+                ])
+            else:
+                closed.append(item)
+        return self._normalize_segments(closed, float(t0), float(t1))
+
+    def _prune_sleep_days(self) -> None:
+        """按留档窗口与条数上限裁剪 sleep_days（丢最老的）。"""
+        s = self.s
+        days = [d for d in (getattr(s, "sleep_days", None) or []) if isinstance(d, dict)]
+        window = float(getattr(self, "sleep_archive_days", 365.0) or 0.0)
+        now = float(s.t)
+        if window > 0.0:
+            span = window * 24.0 * H2S
+            days = [d for d in days if (now - float(d.get("end_t", 0.0) or 0.0)) <= span]
+        try:
+            days = days[-int(self.SLEEP_DAYS_MAX):]
+        except (TypeError, ValueError):
+            pass
+        s.sleep_days = days
+
+    def _archive_night(self, night) -> dict | None:
+        """把一夜的聚合结果写进长留档（同一 key 覆盖更新，幂等）。"""
+        if not isinstance(night, dict):
+            return None
+        s = self.s
+        try:
+            key = int(night.get("key", 0) or 0)
+        except (TypeError, ValueError):
+            return None
+        days = [d for d in (getattr(s, "sleep_days", None) or []) if isinstance(d, dict)]
+        entry = None
+        for d in days:
+            if str(d.get("kind") or "night") == "night" and int(d.get("key", -999999) or 0) == key:
+                entry = d
+                break
+        if entry is None:
+            entry = {"kind": "night", "key": key, "segments": []}
+            days.append(entry)
+
+        off = float(getattr(self, "clock_offset", 0.0) or 0.0)
+        start_t = float(night.get("start_t", 0.0) or 0.0)
+        end_t = float(night.get("end_t", 0.0) or 0.0)
+        hours = float(night.get("hours", 0.0) or 0.0)
+        # 就寝/起床钟点取「入睡时刻 / 醒来时刻」的钟面分钟。统计时按环形量求平均，
+        # 所以这里存 0~1439 的整数，不存"第几天 + 钟点"。
+        bed_min = int(((start_t / H2S + off) % 24.0) * 60.0) % 1440
+        rise_min = int(((end_t / H2S + off) % 24.0) * 60.0) % 1440
+        entry.update({
+            "start_t": round(start_t, 1),
+            "end_t": round(end_t, 1),
+            "bed_min": bed_min,
+            "rise_min": rise_min,
+            "hours": round(hours, 2),
+            "in_bed_h": round(float(night.get("bout_h", hours) or hours), 2),
+            "light_h": round(float(night.get("light_h", 0.0) or 0.0), 2),
+            "deep_h": round(float(night.get("deep_h", 0.0) or 0.0), 2),
+            "rem_h": round(float(night.get("rem_h", 0.0) or 0.0), 2),
+            "wakes": int(night.get("wakes", 0) or 0),
+            "bouts": int(night.get("bouts", 0) or 0),
+            "cycles": int(night.get("cycles", 0) or 0),
+            "quality": round(float(night.get("quality", 0.0) or 0.0), 1),
+            "efficiency": round(float(night.get("efficiency", 0.0) or 0.0), 3),
+        })
+        entry["segments"] = self._normalize_segments(night.get("segments"), start_t, end_t)
+        s.sleep_days = days
+        self._prune_sleep_days()
+        return entry
+
+    def _archive_nap(self, start_t: float, end_t: float, hours: float, segs) -> None:
+        """午睡进留档，kind='nap'。同一天多次午睡各自一条，统计时求和。"""
+        s = self.s
+        start_t = float(start_t or 0.0)
+        end_t = float(end_t or 0.0)
+        if end_t <= start_t or float(hours or 0.0) <= 0.0:
+            return
+        days = [d for d in (getattr(s, "sleep_days", None) or []) if isinstance(d, dict)]
+        days.append({
+            "kind": "nap",
+            "key": -1,
+            "start_t": round(start_t, 1),
+            "end_t": round(end_t, 1),
+            "hours": round(float(hours), 2),
+            "in_bed_h": round((end_t - start_t) / H2S, 2),
+            "segments": self._normalize_segments(segs, start_t, end_t),
+        })
+        s.sleep_days = days
+        self._prune_sleep_days()
+
+    def rebuild_sleep_days_from_nights(self) -> int:
+        """旧存档迁移：用已有的 sleep_nights 回填 sleep_days（2026-11-29）。
+
+        旧存档没有 sleep_days，也就没有分期分段 —— 回填出来的夜只有时长与
+        各期总时长，逐夜图谱会显示「无分期数据」。这比"页面空白 7 天"好，
+        且下一夜结算后就有真数据。幂等，可重复调用。
+        """
+        s = self.s
+        nights = [n for n in (getattr(s, "sleep_nights", None) or []) if isinstance(n, dict)]
+        try:
+            s.sleep_days_rule = 2
+        except (TypeError, ValueError):
+            pass
+        if not nights:
+            return 0
+        have = {int(d.get("key", -999999) or 0)
+                for d in (getattr(s, "sleep_days", None) or [])
+                if isinstance(d, dict) and str(d.get("kind") or "night") == "night"}
+        count = 0
+        for n in nights:
+            try:
+                key = int(n.get("key", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if key in have:
+                continue
+            if self._archive_night(n) is not None:
+                count += 1
+        return count
 
     def _reset_bout_ledger(self):
         """把「当前 bout 账本」清零。
@@ -1433,6 +1651,14 @@ class BodyEngine:
         s.sleep_bout_rem_sec = 0.0
         s.sleep_bout_awake_sec = 0.0
         s.sleep_bout_stage_sec = 0.0
+
+        # 2026-11-29（v1.4.1）：分期分段跟着清零。
+        # 若此刻正在睡，顺手开第一段 —— 入睡瞬间 sleep_stage 并不"变化"，
+        # 不在清零时开段，整夜的第一段（通常是最深的深睡）就永远缺席。
+        segs: list = []
+        if bool(getattr(s, "sleeping", False)) and s.sleep_stage in ("light", "deep", "rem"):
+            segs.append({"stage": s.sleep_stage, "start_t": float(s.t), "end_t": 0.0})
+        s.sleep_bout_segments = segs
 
     def _flush_sleep_bout(self):
         """检查当前 bout 是否已经真正结束，是则结算。
@@ -1546,6 +1772,14 @@ class BodyEngine:
                 "counts_as_night": False,
                 "reason": f"日间短睡，短于 {min_bout:.1f} 小时门槛",
             }))
+            # 2026-11-29（v1.4.1）：午睡也进留档 —— 手环把「零星小睡」单列，
+            # 我们的堆叠柱同样要能分开「夜间睡眠」与「小睡」。
+            try:
+                _nap_s = float(getattr(s, "sleep_bout_start_t", 0.0) or 0.0)
+                _nap_segs = self._finalize_bout_segments(_nap_s, float(s.t))
+                self._archive_nap(_nap_s, float(s.t), total_h, _nap_segs)
+            except (TypeError, ValueError, KeyError, AttributeError):
+                pass
             s.sleep_bout_start_t = 0.0
             # 2026-11-26 修：这里原先直接 return，四个时长账本留在原地，
             # WebUI 的「睡眠结构」于是把午睡时长的当成当前这一觉的时长显示。
@@ -1596,6 +1830,9 @@ class BodyEngine:
         # ---- 写入 bout 历史，供近 7 日统计 ----
         bouts = list(getattr(s, "sleep_bouts", None) or [])
         bout_start_t = float(s.sleep_bout_start_t or (s.t - bout_s))
+        # 2026-11-29（v1.4.1）：本段 bout 的分期分段（绝对仿真秒）。
+        # 取整到秒即可 —— 图谱最细也是分钟级。
+        bout_segs = self._finalize_bout_segments(bout_start_t, float(s.t))
         bouts.append({
             "end_t": float(s.t),
             "start_t": bout_start_t,
@@ -1611,6 +1848,8 @@ class BodyEngine:
             # 周期序号按夜累计，故要减去本段 bout 的起始基线，否则第二段 bout
             # 会把第一段跑过的周期重复计入（夜间合并时再累加就翻倍）。
             "cycles": max(1, int(s.stage_index) - int(getattr(s, "sleep_bout_cycle_base", 0)) + 1),
+            # 分期时间轴（2026-11-29 v1.4.1）：[[stage, 绝对起, 绝对止], ...]
+            "segments": bout_segs,
             # 夜归属：结算时算一次并固化（2026-11-27）。clock_offset 漂移
             # 或重启重新对齐，都不会追溯改写这段 bout 属于哪一夜。
             "night_key": self._night_key(bout_start_t),
@@ -1637,7 +1876,10 @@ class BodyEngine:
         # 2026-11-26：并入「这一夜」。同一夜的多段 bout 在这里合账 ——
         # 用户要的是整夜，不管中途醒过几次。
         try:
-            self._merge_into_night(s.sleep_bouts[-1])
+            _night = self._merge_into_night(s.sleep_bouts[-1])
+            # 2026-11-29（v1.4.1）：同一份聚合结果再写入长留档（sleep_days），
+            # 供 7 夜图谱与周/月/年统计。留档窗口独立于 sleep_nights 的 7 天。
+            self._archive_night(_night)
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
         # v1.4.0：记录入睡时刻（小时），供"规律睡眠"判定算标准差 [R59]。

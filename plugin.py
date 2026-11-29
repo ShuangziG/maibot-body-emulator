@@ -15,7 +15,7 @@ import math
 import re
 import time
 from collections import deque
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +57,7 @@ from .body import habits as _habits
 from .config import LifeBodyConfig
 from .link import LifeLink
 
-PLUGIN_VERSION = "1.4.0"
+PLUGIN_VERSION = "1.4.1"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
@@ -1692,6 +1692,26 @@ class LifeBodyPlugin(MaiBotPlugin):
                     except Exception as exc:  # noqa: BLE001 - 重建失败不该影响启动
                         self._get_logger().debug("夜归属重建跳过：%s", exc)
 
+                # 2026-11-29（v1.4.1）：按夜留档回填。旧存档没有 sleep_days，
+                # 时间线页的 7 夜图谱与周/月/年统计会全空 —— 用已有的
+                # sleep_nights（7 天）先补一版，下一夜结算后就有真数据与分段。
+                # 幂等，做完标记 rule=2。
+                if int(getattr(seed_state, "sleep_days_rule", 1) or 1) < 2:
+                    try:
+                        n = self._engine.rebuild_sleep_days_from_nights()
+                        self._get_logger().info(
+                            "睡眠按夜留档已从 %d 夜回填：%d 条",
+                            len(getattr(seed_state, "sleep_nights", None) or []), n)
+                    except Exception as exc:  # noqa: BLE001 - 回填失败不该影响启动
+                        self._get_logger().debug("按夜留档回填跳过：%s", exc)
+                # 时间锚点：旧存档没有 sim_epoch，就地补一个（历史夜会被放到
+                # 相对今天的合理位置，而不是全部挤在 1970 年）。
+                if float(getattr(seed_state, "sim_epoch", 0.0) or 0.0) <= 0.0:
+                    try:
+                        seed_state.sim_epoch = time.time() - float(seed_state.t or 0.0)
+                    except (TypeError, ValueError):
+                        pass
+
             saved_wall = payload.get("saved_wall")
             self._offline_wall = float(saved_wall or 0.0)
 
@@ -1860,6 +1880,391 @@ class LifeBodyPlugin(MaiBotPlugin):
                 "error": self._step_error,
             }
         except Exception as exc:  # noqa: BLE001 - 宿主只认异常
+            return {"success": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+
+    # ===== 睡眠统计（v1.4.1）=====
+    #
+    # 这一组方法只做「读 + 归并」：数据来自引擎的 sleep_days（长留档）与当前
+    # bout 账本，不推进仿真、不改状态（唯一例外是 sim_epoch 的惰性初始化）。
+
+    _SLEEP_REFS = {
+        "dur": {"lo": 7.0, "hi": 9.0, "cite": "[R66]"},
+        "deep": {"lo": 13.0, "hi": 23.0, "cite": "[R67]"},
+        "rem": {"lo": 20.0, "hi": 25.0, "cite": "[R67]"},
+        "light": {"lo": 50.0, "hi": 65.0, "cite": "[R67]"},
+        "eff": {"lo": 85.0, "hi": 100.0, "cite": "[R68]"},
+    }
+
+    def _sleep_epoch(self) -> float:
+        """仿真时间 → 现实时间的锚点（惰性初始化，随存档持久化）。"""
+        s = self._s
+        ep = float(getattr(s, "sim_epoch", 0.0) or 0.0)
+        if ep <= 0.0:
+            ep = time.time() - float(getattr(s, "t", 0.0) or 0.0)
+            try:
+                s.sim_epoch = ep
+            except (TypeError, AttributeError):
+                pass
+        return ep
+
+    def _sleep_wall(self, t: float) -> datetime:
+        return datetime.fromtimestamp(self._sleep_epoch() + float(t or 0.0))
+
+    def _sleep_date(self, t: float) -> date:
+        return self._sleep_wall(t).date()
+
+    def _sleep_clock_min(self, t: float) -> int:
+        off = float(getattr(self._engine, "clock_offset", 0.0) or 0.0)
+        return int(((float(t) / H2S + off) % 24.0) * 60.0) % 1440
+
+    @staticmethod
+    def _fmt_clock(minutes) -> str:
+        if minutes is None:
+            return "—"
+        m = int(minutes) % 1440
+        return "%02d:%02d" % (m // 60, m % 60)
+
+    @staticmethod
+    def _circ_mean_min(values) -> int | None:
+        """钟点的环形平均：23:50 与 00:10 的均值是 00:00，不是 12:00。"""
+        vals = [float(v) for v in values if isinstance(v, (int, float))]
+        if not vals:
+            return None
+        acc_x = sum(math.cos(v / 1440.0 * 2.0 * math.pi) for v in vals)
+        acc_y = sum(math.sin(v / 1440.0 * 2.0 * math.pi) for v in vals)
+        if abs(acc_x) < 1e-9 and abs(acc_y) < 1e-9:
+            return None
+        ang = math.atan2(acc_y, acc_x)
+        if ang < 0.0:
+            ang += 2.0 * math.pi
+        return int(round(ang / (2.0 * math.pi) * 1440.0)) % 1440
+
+    def _sleep_live_night(self) -> dict | None:
+        """正在睡的这一夜也当作一条实时记录（和手环一样，不用等天亮）。"""
+        s = self._s
+        start = float(getattr(s, "sleep_bout_start_t", 0.0) or 0.0)
+        if start <= 0.0 or not bool(getattr(s, "sleeping", False)):
+            return None
+        light = float(getattr(s, "sleep_bout_light_sec", 0.0) or 0.0) / H2S
+        deep = float(getattr(s, "sleep_bout_deep_sec", 0.0) or 0.0) / H2S
+        rem = float(getattr(s, "sleep_bout_rem_sec", 0.0) or 0.0) / H2S
+        awake = float(getattr(s, "sleep_bout_awake_sec", 0.0) or 0.0) / H2S
+        hours = light + deep + rem
+        if hours <= 0.0:
+            return None
+        try:
+            segs = self._engine._finalize_bout_segments(start, float(s.t))
+        except Exception:  # noqa: BLE001 - 实时段拿不到就只少画一条图
+            segs = []
+        in_bed = hours + awake
+        return {
+            "kind": "night",
+            "key": int(self._engine._night_key(start)),
+            "start_t": start,
+            "end_t": float(s.t),
+            "hours": round(hours, 2),
+            "in_bed_h": round(in_bed, 2),
+            "light_h": round(light, 2),
+            "deep_h": round(deep, 2),
+            "rem_h": round(rem, 2),
+            "wakes": int(getattr(s, "sleep_bout_wakes", 0) or 0),
+            "bouts": 1,
+            "cycles": 1,
+            "quality": round(float(getattr(s, "sleep_quality", 0.0) or 0.0), 1),
+            "efficiency": round(hours / in_bed, 3) if in_bed > 0.0 else 0.0,
+            "segments": segs,
+            "live": True,
+        }
+
+    def _sleep_night_row(self, d: dict, live: bool = False) -> dict | None:
+        start_t = float(d.get("start_t", 0.0) or 0.0)
+        end_t = float(d.get("end_t", 0.0) or 0.0)
+        hours = float(d.get("hours", 0.0) or 0.0)
+        if end_t <= start_t or hours <= 0.0:
+            return None
+        in_bed = float(d.get("in_bed_h", hours) or hours)
+        bed_min = d.get("bed_min")
+        if not isinstance(bed_min, int):
+            bed_min = self._sleep_clock_min(start_t)
+        rise_min = d.get("rise_min")
+        if not isinstance(rise_min, int):
+            rise_min = self._sleep_clock_min(end_t)
+        segs = []
+        for item in (d.get("segments") or []):
+            if isinstance(item, (list, tuple)) and len(item) == 3:
+                a = float(item[1] or 0.0)
+                b = float(item[2] or 0.0)
+                if b > a:
+                    segs.append([str(item[0]), round((a - start_t) / 60.0, 1),
+                                 round((b - a) / 60.0, 1)])
+        return {
+            "date": self._sleep_date(end_t).isoformat(),
+            "start": self._fmt_clock(bed_min),
+            "end": self._fmt_clock(rise_min),
+            "bed_min": int(bed_min),
+            "rise_min": int(rise_min),
+            "start_t": round(start_t, 1),
+            "end_t": round(end_t, 1),
+            "hours": round(hours, 2),
+            "in_bed_h": round(in_bed, 2),
+            "light_h": round(float(d.get("light_h", 0.0) or 0.0), 2),
+            "deep_h": round(float(d.get("deep_h", 0.0) or 0.0), 2),
+            "rem_h": round(float(d.get("rem_h", 0.0) or 0.0), 2),
+            "awake_h": round(max(0.0, in_bed - hours), 2),
+            "wakes": int(d.get("wakes", 0) or 0),
+            "bouts": int(d.get("bouts", 0) or 0),
+            "cycles": int(d.get("cycles", 0) or 0),
+            "quality": round(float(d.get("quality", 0.0) or 0.0), 1),
+            "eff": round(float(d.get("efficiency", 0.0) or 0.0), 3),
+            "live": bool(live or d.get("live")),
+            "segments": segs,
+        }
+
+    def _sleep_nap_row(self, d: dict) -> dict | None:
+        start_t = float(d.get("start_t", 0.0) or 0.0)
+        end_t = float(d.get("end_t", 0.0) or 0.0)
+        hours = float(d.get("hours", 0.0) or 0.0)
+        if end_t <= start_t or hours <= 0.0:
+            return None
+        return {
+            "date": self._sleep_date(start_t).isoformat(),
+            "start": self._fmt_clock(self._sleep_clock_min(start_t)),
+            "end": self._fmt_clock(self._sleep_clock_min(end_t)),
+            "hours": round(hours, 2),
+            "start_t": round(start_t, 1),
+            "end_t": round(end_t, 1),
+        }
+
+    @staticmethod
+    def _sleep_range(kind: str, today: date) -> dict:
+        """自然周期：周从周一起、月从 1 日、年从元旦。"""
+        if kind == "day":
+            return {
+                "start": today, "end": today,
+                "label": "%d月%d日" % (today.month, today.day),
+                "prev_start": today - timedelta(days=1),
+                "prev_end": today - timedelta(days=1),
+                "prev_label": "前一天",
+            }
+        if kind == "week":
+            start = today - timedelta(days=today.weekday())
+            end = start + timedelta(days=6)
+            return {
+                "start": start, "end": end,
+                "label": "%d月%d日 - %d月%d日" % (start.month, start.day, end.month, end.day),
+                "prev_start": start - timedelta(days=7),
+                "prev_end": end - timedelta(days=7),
+                "prev_label": "上一周",
+            }
+        if kind == "month":
+            start = today.replace(day=1)
+            end = (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+            return {
+                "start": start, "end": end,
+                "label": "%d年%d月" % (today.year, start.month),
+                "prev_start": (start - timedelta(days=1)).replace(day=1),
+                "prev_end": start - timedelta(days=1),
+                "prev_label": "上个月",
+            }
+        start = date(today.year, 1, 1)
+        end = date(today.year, 12, 31)
+        return {
+            "start": start, "end": end,
+            "label": "%d年" % today.year,
+            "prev_start": date(today.year - 1, 1, 1),
+            "prev_end": date(today.year - 1, 12, 31),
+            "prev_label": "去年",
+        }
+
+    def _sleep_sum(self, rows, naps, start: date, end: date) -> dict:
+        """区间内的总量与均值（夜间与小睡分开记）。"""
+        nights = [r for r in rows if start <= date.fromisoformat(r["date"]) <= end]
+        naps_in = [r for r in naps if start <= date.fromisoformat(r["date"]) <= end]
+        night_h = sum(float(r["hours"]) for r in nights)
+        nap_h = sum(float(r["hours"]) for r in naps_in)
+        in_bed = sum(float(r["in_bed_h"]) for r in nights)
+        return {
+            "nights": len(nights),
+            "night_h": night_h,
+            "nap_h": nap_h,
+            "total_h": night_h + nap_h,
+            "in_bed_h": in_bed,
+            "deep_h": sum(float(r["deep_h"]) for r in nights),
+            "light_h": sum(float(r["light_h"]) for r in nights),
+            "rem_h": sum(float(r["rem_h"]) for r in nights),
+            "awake_h": sum(float(r["awake_h"]) for r in nights),
+            "bed_min": self._circ_mean_min([r["bed_min"] for r in nights]),
+            "rise_min": self._circ_mean_min([r["rise_min"] for r in nights]),
+            "eff": (sum(float(r["eff"]) for r in nights) / len(nights)) if nights else 0.0,
+        }
+
+    def _sleep_period(self, kind: str, today: date, rows, naps) -> dict:
+        rng = self._sleep_range(kind, today)
+        start, end = rng["start"], rng["end"]
+        cur = self._sleep_sum(rows, naps, start, end)
+        prev = self._sleep_sum(rows, naps, rng["prev_start"], rng["prev_end"])
+
+        # 逐日桶 → 柱状图
+        day_bucket: dict = {}
+        for r in rows:
+            d = date.fromisoformat(r["date"])
+            if not (start <= d <= end):
+                continue
+            b = day_bucket.setdefault(d, {"deep": 0.0, "light": 0.0, "rem": 0.0,
+                                          "awake": 0.0, "nap": 0.0, "hours": 0.0})
+            b["deep"] += float(r["deep_h"])
+            b["light"] += float(r["light_h"])
+            b["rem"] += float(r["rem_h"])
+            b["awake"] += float(r["awake_h"])
+            b["hours"] += float(r["hours"])
+        for r in naps:
+            d = date.fromisoformat(r["date"])
+            if not (start <= d <= end):
+                continue
+            b = day_bucket.setdefault(d, {"deep": 0.0, "light": 0.0, "rem": 0.0,
+                                          "awake": 0.0, "nap": 0.0, "hours": 0.0})
+            b["nap"] += float(r["hours"])
+
+        bars = []
+        if kind == "year":
+            for m in range(1, 13):
+                agg = {"deep": 0.0, "light": 0.0, "rem": 0.0, "awake": 0.0,
+                       "nap": 0.0, "hours": 0.0}
+                for d, b in day_bucket.items():
+                    if d.year == start.year and d.month == m:
+                        for k in agg:
+                            agg[k] += b[k]
+                bars.append({"label": "%d月" % m,
+                             "deep": round(agg["deep"], 2),
+                             "light": round(agg["light"], 2),
+                             "rem": round(agg["rem"], 2),
+                             "awake": round(agg["awake"], 2),
+                             "nap": round(agg["nap"], 2),
+                             "hours": round(agg["hours"], 2)})
+        else:
+            week_label = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            d = start
+            while d <= end:
+                b = day_bucket.get(d) or {}
+                bars.append({
+                    "label": week_label[d.weekday()] if kind == "week" else str(d.day),
+                    "date": d.isoformat(),
+                    "deep": round(float(b.get("deep", 0.0)), 2),
+                    "light": round(float(b.get("light", 0.0)), 2),
+                    "rem": round(float(b.get("rem", 0.0)), 2),
+                    "awake": round(float(b.get("awake", 0.0)), 2),
+                    "nap": round(float(b.get("nap", 0.0)), 2),
+                    "hours": round(float(b.get("hours", 0.0)), 2),
+                })
+                d += timedelta(days=1)
+
+        # 分期构成（只按夜间，小睡不参与判读）
+        stage_total = cur["deep_h"] + cur["light_h"] + cur["rem_h"]
+        def pct(x: float) -> float:
+            return round(100.0 * x / stage_total, 1) if stage_total > 0 else 0.0
+        stage = {
+            "deep_pct": pct(cur["deep_h"]),
+            "light_pct": pct(cur["light_h"]),
+            "rem_pct": pct(cur["rem_h"]),
+            "eff_pct": round(100.0 * cur["eff"], 1) if cur["nights"] else 0.0,
+        }
+
+        # 日均口径：分母从「该期第一个有数据的日子」算到今天。
+        # 不用整段周期天数 —— 月档在月初第 2 天会把一天的量除以 29，
+        # 算出「日均 1.5 小时」这种荒谬数字（实测过）。也不用夜数 ——
+        # 那样漏掉没睡的白天，跟手环的「日均」对不上。
+        data_dates = [date.fromisoformat(r["date"]) for r in rows]
+        data_dates += [date.fromisoformat(r["date"]) for r in naps]
+        data_dates = [d for d in data_dates if start <= d <= end]
+        first_data = max(start, min(data_dates)) if data_dates else min(today, end)
+        elapsed = (min(today, end) - first_data).days + 1
+        elapsed = max(1, elapsed)
+        overview = {
+            "avg_total_h": round(cur["total_h"] / elapsed, 2),
+            "avg_night_h": round(cur["night_h"] / elapsed, 2),
+            "avg_nap_h": round(cur["nap_h"] / elapsed, 2),
+        }
+        prev_elapsed = ((rng["prev_end"] - rng["prev_start"]).days + 1) or 1
+        prev_avg = round(prev["total_h"] / max(1, prev_elapsed), 2)
+
+        return {
+            "kind": kind,
+            "label": rng["label"],
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "nights": cur["nights"],
+            "total_h": round(cur["total_h"], 2),
+            "night_h": round(cur["night_h"], 2),
+            "nap_h": round(cur["nap_h"], 2),
+            "avg_bed": self._fmt_clock(cur["bed_min"]),
+            "avg_rise": self._fmt_clock(cur["rise_min"]),
+            "avg_bed_min": cur["bed_min"],
+            "avg_rise_min": cur["rise_min"],
+            "bars": bars,
+            "stage": stage,
+            "overview": overview,
+            "prev": {
+                "label": rng["prev_label"],
+                "label_range": "%s - %s" % (rng["prev_start"].isoformat(), rng["prev_end"].isoformat()),
+                "total_h": round(prev["total_h"], 2),
+                "avg_h": prev_avg,
+                "nights": prev["nights"],
+            },
+        }
+
+    def _sleep_payload(self) -> dict[str, Any]:
+        s = self._s
+        today = self._sleep_date(float(s.t))
+        days = [d for d in (getattr(s, "sleep_days", None) or []) if isinstance(d, dict)]
+
+        rows: list = []
+        naps: list = []
+        for d in days:
+            if str(d.get("kind") or "night") == "night":
+                row = self._sleep_night_row(d)
+                if row:
+                    rows.append(row)
+            else:
+                row = self._sleep_nap_row(d)
+                if row:
+                    naps.append(row)
+        live = self._sleep_live_night()
+        if live:
+            row = self._sleep_night_row(live, live=True)
+            if row:
+                rows.append(row)
+
+        # 同一夜只留一条：实时记录优先于已结算的那条
+        by_date: dict = {}
+        for r in rows:
+            key = r["date"]
+            if key not in by_date or r.get("live"):
+                by_date[key] = r
+        rows = sorted(by_date.values(), key=lambda r: float(r.get("end_t", 0.0)))
+        naps.sort(key=lambda r: float(r.get("end_t", 0.0)))
+
+        periods = {k: self._sleep_period(k, today, rows, naps)
+                   for k in ("day", "week", "month", "year")}
+        return {
+            "success": True,
+            "version": "1",
+            "today": today.isoformat(),
+            "rule": int(getattr(s, "sleep_days_rule", 1) or 1),
+            "archive_days": int(float(getattr(self._engine, "sleep_archive_days", 365.0) or 0.0)),
+            "days": len(days),
+            "nights": rows[-7:][::-1],
+            "periods": periods,
+            "refs": self._SLEEP_REFS,
+        }
+
+    @API(name="webui_sleep", description="睡眠统计：最近 7 夜分期图谱，以及日/周/月/年的总睡眠时长、平均就寝与平均起床", version="1", public=False)
+    async def webui_sleep(self, **kwargs: Any) -> dict[str, Any]:
+        del kwargs
+        if not self._ready:
+            return {"success": False, "error": "身体尚未就绪"}
+        try:
+            return self._sleep_payload()
+        except Exception as exc:  # noqa: BLE001
             return {"success": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
 
     @API(name="webui_history", description="体征曲线：窗口内的采样序列（按宿主 JSON 预算降采样）", version="1", public=False)

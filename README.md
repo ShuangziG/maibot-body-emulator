@@ -45,7 +45,7 @@
 | 页面 | 内容 |
 | --- | --- |
 | **麦麦此刻的身体** | 身体时钟、8 项核心体征、8 项体感、状态自述、吃过什么、事件流、近 24 小时曲线、睡眠卡片（含整夜分期图） |
-| **体征时间线** | 6 / 12 / 24 / 48 小时生理曲线、按类型筛选的事件流、逐分钟采样回放表 |
+| **体征与睡眠统计** | 6 / 12 / 24 / 48 小时生理曲线、事件流、采样回放（四个区块均可收起），以及最近 7 夜逐夜分期图与日/周/月/年睡眠统计 |
 | **内脏与食物库** | 实时 ECG 心电与 EEG 脑电仿真、29 个分组共 160 项指标、326 种食物库（可搜索 / 筛选 / 排序）、各餐段的候选菜单 |
 | **血液与生活习惯**（v1.4.0 新增） | 血容量与红细胞分账、血红蛋白与携氧、铁与血小板、白细胞三分类与炎症指标、膳食营养结构与质量分、16 项生活习惯判定 |
 
@@ -345,6 +345,7 @@ v1.3.1 的常数校核见 **[文献校核](https://github.com/ShuangziG/maibot-b
 | [内分泌系统总表](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/内分泌系统总表.md) | 56 条激素、50 个受体的器官归属 |
 | [更新报告 v1.3.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.3.1.md) | 本版的改动、验证与边界 |
 | [更新报告 v1.4.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.4.0.md) | 血液/免疫/营养/习惯的机制、30 天验证与"哪些是估算" |
+| [更新报告 v1.4.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.4.1.md) | 时间线页改版、按夜留档与周/月/年统计的口径与验证 |
 | [极端测试 v1.4.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/极端测试_v1.4.0.md) | 大失血 / 大量饮酒 / 急救闭环 / 多重应激四组场景与曲线 |
 | [酸碱与运动通气依据](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/酸碱与运动通气依据.md) | 为什么这样算（原理推导，普通使用不需要看） |
 | [参考文献](https://github.com/ShuangziG/maibot-body-emulator/blob/main/REFERENCES.md) | 实际查阅过的文献与取用内容 |

@@ -3,7 +3,7 @@
     <div class="lb-brand">
       <div class="lb-brand-icon" aria-hidden="true">麦</div>
       <div>
-        <h1 class="lb-brand-title">麦麦身体 · 时间线</h1>
+        <h1 class="lb-brand-title">麦麦身体 · 体征与睡眠统计</h1>
         <div class="lb-brand-sub">
           <span id="hdr-version">版本加载中…</span><span>·</span>
           <span id="hdr-generated">等待同步</span><span>·</span>
@@ -23,9 +23,9 @@
 
   <div class="lb-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:14px" id="counts"></div>
 
-  <section class="lb-card" style="margin-bottom:14px">
+  <section class="lb-card lb-collapsible" data-key="charts" data-open="1" style="margin-bottom:14px">
     <div class="lb-card-hd">
-      <h2>全天曲线</h2>
+      <button type="button" class="lb-collapse-hd"><span class="lb-caret" aria-hidden="true">▾</span><h2>全天曲线</h2></button>
       <span class="lb-card-sub">
         <select id="sel-hours" class="lb-btn" style="padding:4px 10px">
           <option value="6">近 6 小时</option>
@@ -35,47 +35,98 @@
         </select>
       </span>
     </div>
-    <div class="lb-charts">
-      <div>
-        <div class="lb-chart-legend">
-          <span><i class="lb-dot" style="background:var(--series-1)"></i>心率</span>
-          <span><i class="lb-dot" style="background:var(--series-2)"></i>收缩压</span>
-          <span><i class="lb-dot" style="background:var(--series-3)"></i>舒张压</span>
+    <div class="lb-collapse-body">
+      <div class="lb-charts">
+        <div>
+          <div class="lb-chart-legend">
+            <span><i class="lb-dot" style="background:var(--series-1)"></i>心率</span>
+            <span><i class="lb-dot" style="background:var(--series-2)"></i>收缩压</span>
+            <span><i class="lb-dot" style="background:var(--series-3)"></i>舒张压</span>
+          </div>
+          <canvas class="lb-canvas" id="chart-bp" height="260"></canvas>
         </div>
-        <canvas class="lb-canvas" id="chart-bp" height="260"></canvas>
-      </div>
-      <div>
-        <div class="lb-chart-legend">
-          <span><i class="lb-dot" style="background:var(--series-4)"></i>血糖 mmol/L（左轴）</span>
-          <span><i class="lb-dot" style="background:var(--series-7)"></i>胃内容物 mL（右轴）</span>
+        <div>
+          <div class="lb-chart-legend">
+            <span><i class="lb-dot" style="background:var(--series-4)"></i>血糖 mmol/L（左轴）</span>
+            <span><i class="lb-dot" style="background:var(--series-7)"></i>胃内容物 mL（右轴）</span>
+          </div>
+          <canvas class="lb-canvas" id="chart-gut" height="260"></canvas>
         </div>
-        <canvas class="lb-canvas" id="chart-gut" height="260"></canvas>
       </div>
     </div>
   </section>
 
-  <div class="lb-grid" style="grid-template-columns:1fr;margin-bottom:14px">
-    <section class="lb-card">
-      <div class="lb-card-hd">
-        <h2>事件流</h2>
-        <span class="lb-card-sub" id="ev-total">—</span>
+  <section class="lb-card" id="sleep-card" style="margin-bottom:14px">
+    <div class="lb-card-hd">
+      <h2>睡眠统计</h2>
+      <span class="lb-card-sub" id="sleep-range">等待同步</span>
+    </div>
+    <div class="lb-tabs" id="sleep-tabs" role="tablist">
+      <button type="button" class="lb-tab" data-tab="day" role="tab">日</button>
+      <button type="button" class="lb-tab on" data-tab="week" role="tab">周</button>
+      <button type="button" class="lb-tab" data-tab="month" role="tab">月</button>
+      <button type="button" class="lb-tab" data-tab="year" role="tab">年</button>
+    </div>
+    <div class="lb-grid lb-sleep-cards" id="sleep-cards"></div>
+    <div class="lb-sleep-legend" id="sleep-legend"></div>
+    <canvas class="lb-canvas lb-sleep-bars" id="sleep-bars" height="210"></canvas>
+    <div class="lb-sleep-day" id="sleep-day" hidden>
+      <div class="lb-sleep-night-hd" style="margin-top:12px">
+        <span class="lb-sleep-night-title">当夜分期图</span>
+        <span class="lb-sleep-night-meta" id="sleep-day-meta">—</span>
       </div>
+      <canvas id="sleep-day-canvas" height="150"></canvas>
+    </div>
+    <div class="lb-grid lb-sleep-overview" id="sleep-overview"></div>
+    <div class="lb-grid lb-sleep-analysis">
+      <div class="lb-cycle-wrap">
+        <canvas id="sleep-donut" width="132" height="132" aria-label="睡眠分期构成"></canvas>
+        <div class="lb-sleep-legend-col" id="sleep-legend-col"></div>
+      </div>
+      <div class="lb-sleep-judge" id="sleep-judge"></div>
+    </div>
+    <div class="lb-sleep-compare" id="sleep-compare"></div>
+    <div class="lb-sleep-foot" id="sleep-foot"></div>
+  </section>
+
+  <section class="lb-card lb-collapsible" data-key="nights" data-open="1" style="margin-bottom:14px">
+    <div class="lb-card-hd">
+      <button type="button" class="lb-collapse-hd"><span class="lb-caret" aria-hidden="true">▾</span><h2>最近 7 夜</h2></button>
+      <span class="lb-card-sub" id="nights-sub">—</span>
+    </div>
+    <div class="lb-collapse-body">
+      <div class="lb-sleep-nights" id="sleep-nights"><div class="lb-empty">暂无夜间记录</div></div>
+    </div>
+  </section>
+
+  <section class="lb-card lb-collapsible" data-key="events" data-open="1" style="margin-bottom:14px">
+    <div class="lb-card-hd">
+      <button type="button" class="lb-collapse-hd"><span class="lb-caret" aria-hidden="true">▾</span><h2>事件流</h2></button>
+      <span class="lb-card-sub" id="ev-total">—</span>
+    </div>
+    <div class="lb-collapse-body">
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px" id="filters"></div>
       <ul class="lb-ev" id="events"><li><span class="lb-empty">暂无事件</span></li></ul>
-    </section>
-  </div>
+    </div>
+  </section>
 
-  <section class="lb-card">
-    <div class="lb-card-hd"><h2>采样回放</h2><span class="lb-card-sub" id="replay-hint">最近 40 个采样点，从旧到新</span></div>
-    <div style="overflow:auto">
-      <table class="lb-table" id="replay-table">
-        <thead><tr><th>时刻</th><th>天</th><th>心率</th><th>血压</th><th>血糖</th><th>体温</th><th>精力</th><th>胃</th></tr></thead>
-        <tbody><tr><td colspan="8"><span class="lb-empty">—</span></td></tr></tbody>
-      </table>
+  <section class="lb-card lb-collapsible" data-key="replay" data-open="1">
+    <div class="lb-card-hd">
+      <button type="button" class="lb-collapse-hd"><span class="lb-caret" aria-hidden="true">▾</span><h2>采样回放</h2></button>
+      <span class="lb-card-sub" id="replay-hint">最近 40 个采样点，从旧到新</span>
+    </div>
+    <div class="lb-collapse-body">
+      <div style="overflow:auto">
+        <table class="lb-table" id="replay-table">
+          <thead><tr><th>时刻</th><th>天</th><th>心率</th><th>血压</th><th>血糖</th><th>体温</th><th>精力</th><th>胃</th></tr></thead>
+          <tbody><tr><td colspan="8"><span class="lb-empty">—</span></td></tr></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
   <div class="lb-foot">
     事件来自引擎的离散行为发射；曲线来自插件内存环形缓冲，重启后由存档恢复最近的采样点。
+    睡眠统计来自按夜留档（默认 365 天），就寝/起床取环形平均；分期比例的参考区间见页面标注与 REFERENCES。
   </div>
 </div>

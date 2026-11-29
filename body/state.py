@@ -492,6 +492,32 @@ class BodyState:
     #
     # 存档里这个值 < 2 时，_restore() 会用 sleep_bouts 整体重建一次 nights。
     sleep_night_rule: int = 1
+    # 2026-11-29（v1.4.1）：按夜留档，供「体征与睡眠统计」页的 7 夜图谱与周/月/年统计。
+    #
+    # 为什么另开一份：sleep_nights 只留 7 天（sleep_week_window_days），而且
+    # 只有各期总时长、**没有分期时间轴** —— 画不出一夜的浅睡/深睡/REM 走势，
+    # 也撑不到「年统计」。这里按同样口径另存一份长留档。
+    #
+    # 每项形如：
+    #   {"kind": "night"|"nap", "key": 夜序号（nap 为 -1）,
+    #    "start_t": 仿真秒, "end_t": 仿真秒,
+    #    "bed_min": 就寝钟点(0~1439), "rise_min": 起床钟点,   # 仅 night
+    #    "hours": 睡眠小时, "in_bed_h": 在床小时,
+    #    "light_h":..., "deep_h":..., "rem_h":...,
+    #    "wakes":..., "bouts":..., "cycles":...,
+    #    "quality":..., "efficiency":...,
+    #    "segments": [[stage, 绝对起(仿真秒), 绝对止], ...]}
+    sleep_days: list = field(default_factory=list)
+    # 留档口径版本：1 = 旧存档（没有 sleep_days），恢复时从 sleep_nights 回填一次。
+    sleep_days_rule: int = 1
+    # 仿真时间的现实锚点：sim_epoch + 仿真秒 = Unix 纪元秒（2026-11-29 v1.4.1）。
+    # 统计要按**自然日**切分（周一起、月初、元旦），而引擎只有「仿真秒 + 钟点相位」，
+    # 没有日历。这个锚点在第一次用到时取「当时墙钟 − 当时仿真秒」，之后随存档持久化，
+    # 保证重启后历史记录仍落在同一天，不会因为重启把夜挪到别的日期上。
+    sim_epoch: float = 0.0
+    # 当前 bout 的分期分段（绝对仿真秒）。清醒不单独记段：段与段之间的空隙就是清醒。
+    # 每项 {"stage": "light"|"deep"|"rem", "start_t": float, "end_t": float}
+    sleep_bout_segments: list = field(default_factory=list)
     # 近 7 日汇总（7 日滑动聚合，PSQI 成分的周度类比，**不是 PSQI**）：总睡眠小时、平均睡眠效率、平均评分、合格夜数、
     # 被过滤掉（<4h 或午睡）的段数。由 _recompute_sleep_week() 计算。
     sleep_week_hours: float = 0.0

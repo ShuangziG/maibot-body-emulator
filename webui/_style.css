@@ -109,4 +109,68 @@
 
   @media(max-width:720px){.lb-hospital-meta{width:100%;justify-content:flex-start}
     .lb-cycle-wrap{flex-direction:column;align-items:flex-start}}
+
+  /* ---- 可折叠区块（v1.4.1） ---- */
+  .lb-collapse-hd{display:inline-flex;align-items:center;gap:7px;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}
+  .lb-collapse-hd h2{margin:0;font-size:14px;font-weight:600;letter-spacing:.01em}
+  .lb-collapse-hd:hover h2{color:var(--lb-primary)}
+  .lb-caret{font-size:10px;color:var(--lb-muted);display:inline-block;transition:transform .15s;line-height:1}
+  .lb-collapsible[data-open="0"] .lb-caret{transform:rotate(-90deg)}
+  .lb-collapsible[data-open="0"] .lb-collapse-body{display:none}
+  /* ---- 睡眠统计（v1.4.1） ---- */
+  .lb-tabs{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--lb-soft);margin-bottom:14px}
+  .lb-tab{border:0;background:none;color:var(--lb-muted);font:inherit;font-size:13px;padding:5px 18px;border-radius:999px;cursor:pointer;transition:.15s}
+  .lb-tab:hover{color:var(--lb-fg)}
+  .lb-tab.on{background:var(--lb-surface);color:var(--lb-fg);box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:600}
+  .lb-sleep-cards{grid-template-columns:repeat(auto-fit,minmax(158px,1fr));margin-bottom:12px}
+  .lb-sleep-stat{background:var(--lb-soft);border-radius:var(--lb-radius);padding:13px 15px}
+  .lb-sleep-stat-label{font-size:12px;color:var(--lb-muted);margin-bottom:7px}
+  .lb-sleep-stat-value{font-family:var(--lb-font-mono);font-size:23px;font-weight:600;line-height:1.1;letter-spacing:-.01em}
+  .lb-sleep-stat-value small{font-size:12px;font-family:var(--lb-font-body);color:var(--lb-muted);margin-left:2px;font-weight:400}
+  .lb-sleep-stat-hint{font-size:11px;color:var(--lb-muted);margin-top:6px}
+  .lb-sleep-legend{display:flex;gap:13px;flex-wrap:wrap;font-size:11px;color:var(--lb-muted);margin-bottom:6px}
+  .lb-sleep-legend span{display:inline-flex;align-items:center;gap:5px}
+  .lb-sleep-bars{height:210px}
+  .lb-sleep-day canvas{width:100%;height:150px;display:block}
+  .lb-sleep-overview{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin:14px 0 4px}
+  .lb-sleep-ov{padding:10px 12px;border:1px solid var(--lb-border);border-radius:var(--lb-radius)}
+  .lb-sleep-ov-label{font-size:11px;color:var(--lb-muted);margin-bottom:5px}
+  .lb-sleep-ov-value{font-family:var(--lb-font-mono);font-size:17px;font-weight:600}
+  .lb-sleep-ov-value small{font-size:11px;font-family:var(--lb-font-body);color:var(--lb-muted);margin-left:2px;font-weight:400}
+  .lb-sleep-analysis{grid-template-columns:1fr 1.3fr;margin-top:14px;gap:18px;align-items:start}
+  @media(max-width:820px){.lb-sleep-analysis{grid-template-columns:1fr}}
+  .lb-sleep-analysis .lb-cycle-wrap{gap:14px}
+  #sleep-donut{width:132px;height:132px;flex:0 0 132px}
+  .lb-sleep-legend-col{display:flex;flex-direction:column;gap:8px;font-size:12px;min-width:0}
+  .lb-sleep-legend-col .row{display:flex;align-items:center;gap:7px;justify-content:space-between}
+  .lb-sleep-legend-col .name{display:inline-flex;align-items:center;gap:6px;color:var(--lb-muted)}
+  .lb-sleep-legend-col .val{font-family:var(--lb-font-mono);font-size:12px;color:var(--lb-fg)}
+  .lb-sleep-judge{display:flex;flex-direction:column;gap:9px;font-size:12px}
+  .lb-sleep-judge-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;border-bottom:1px dashed var(--lb-border);padding-bottom:7px}
+  .lb-sleep-judge-row:last-child{border-bottom:0}
+  .lb-sleep-judge-main{min-width:0}
+  .lb-sleep-judge-name{font-weight:500}
+  .lb-sleep-judge-ref{font-size:11px;color:var(--lb-muted);margin-top:2px}
+  .lb-sleep-tag{font-size:11px;padding:2px 9px;border-radius:999px;background:var(--lb-soft);color:var(--lb-muted);white-space:nowrap}
+  .lb-sleep-tag.good{background:color-mix(in srgb,var(--status-good) 14%,transparent);color:var(--status-good-ink)}
+  .lb-sleep-tag.bad{background:color-mix(in srgb,var(--status-crit) 12%,transparent);color:var(--status-crit)}
+  .lb-sleep-tag.warn{background:color-mix(in srgb,var(--status-warn) 18%,transparent);color:var(--lb-fg)}
+  .lb-sleep-compare{margin-top:14px;padding-top:12px;border-top:1px solid var(--lb-border);font-size:12px}
+  .lb-sleep-compare-txt{color:var(--lb-muted);margin-bottom:9px}
+  .lb-sleep-compare-row{display:grid;grid-template-columns:64px 1fr 84px;gap:10px;align-items:center;margin-bottom:7px}
+  .lb-sleep-compare-row .lbl{color:var(--lb-muted);font-size:11px}
+  .lb-sleep-compare-row .num{text-align:right;font-family:var(--lb-font-mono);font-size:11px}
+  .lb-sleep-compare-bar{height:9px;border-radius:999px;background:var(--lb-soft);overflow:hidden}
+  .lb-sleep-compare-bar i{display:block;height:100%;border-radius:999px;background:var(--lb-primary)}
+  .lb-sleep-compare-bar.ghost i{background:var(--lb-muted);opacity:.45}
+  .lb-sleep-foot{margin-top:12px;font-size:11px;color:var(--lb-muted);line-height:1.7}
+  .lb-sleep-nights{display:flex;flex-direction:column;gap:0}
+  .lb-sleep-night{padding:11px 0;border-top:1px dashed var(--lb-border)}
+  .lb-sleep-night:first-child{border-top:0;padding-top:2px}
+  .lb-sleep-night-hd{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline;margin-bottom:7px}
+  .lb-sleep-night-title{font-size:12px;font-weight:600}
+  .lb-sleep-night-title .live{font-size:10px;font-weight:400;color:var(--status-good-ink);margin-left:6px}
+  .lb-sleep-night-meta{font-size:11px;color:var(--lb-muted);font-family:var(--lb-font-mono)}
+  .lb-sleep-nights canvas{width:100%;height:54px;display:block}
+  .lb-sleep-empty-seg{font-size:11px;color:var(--lb-muted);padding:6px 0}
 </style>
