@@ -17,16 +17,6 @@
 | `organs` | 内脏与食物库 | 侧边栏（sidebar） | `webui/organs.html` | `organs` / `foods` / `waveforms` | — |
 | `vitals` | 血液与生活习惯 | 侧边栏（sidebar） | `webui/vitals.html` | `blood` / `nutrition` | — |
 
-### 聊天里的那张图：健康手环卡片
-
-`/body` 在会话里发的不是截图，而是这张实时渲染的卡片（浅色 / 900×1200）。它和四个页面用同一份
-`BodyState`，只是排版更像手环 App：
-
-<img src="images/body-card.png" width="420" alt="麦麦身体-健康手环卡片">
-
-*图 0 · `/body` 出图：6 个体征格子、大钟与天气、体感条、健康 / 睡眠 / 月经三个进度环。
-配色与尺寸在 `[card]` 里改（`theme` / `size` / `show_weather`）。*
-
 四个页面都有共同的外壳：
 
 - **顶栏**：品牌区（标题 + 版本 / 生成时间 / 皮肤），右侧是跨页跳转按钮与「刷新」。
@@ -50,7 +40,6 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 <img src="images/webui-now.png" width="900" alt="麦麦此刻的身体">
 
 *图 1 · `now` 页：身体时钟与四个干预按钮、核心体征、睡眠结构与夜间分期图、月经周期、引擎自述、胃里的东西、体感条、事件流、近 24 小时三张曲线。*
-
 
 **定位**：一眼看清「她现在怎么样」，并允许对生活行为做最小干预。
 **刷新**：进入页面拉一次；点「刷新实况」重拉；不自动轮询（轮询由宿主页面生命周期决定）。
@@ -128,7 +117,6 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 
 *图 2 · `timeline` 页：顶部计数卡、全天曲线、七档睡眠统计（周视图）、最近 7 夜逐夜图谱、事件流、采样回放。四个区块都可折叠。*
 
-
 **定位**：翻历史。曲线看趋势，睡眠区看最近 7 夜与日/周/月/年统计。
 
 ### 查询
@@ -177,7 +165,6 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 
 *图 3 · `organs` 页：ECG/EEG 波形、按器官分组的 82 个生理字段（可逐组展开）、食物库与三餐候选池入口。*
 
-
 **定位**：给她「做体检」。82 个生理字段按器官分组，外加食物库与三餐候选池。
 
 ### 查询
@@ -211,7 +198,6 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 <img src="images/webui-vitals.png" width="900" alt="血液与生活习惯">
 
 *图 4 · `vitals` 页：血液与免疫四组指标、膳食营养结构（质量分、供能比、警示标签）、16 项生活习惯判定。*
-
 
 **定位**：血液、免疫、膳食结构与生活习惯四块，回答「她最近有没有在悄悄变差」。
 
@@ -275,3 +261,16 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 ---
 
 相关文档：`配置指南.md`（配置项）、`更新报告_v1.4.1.md`（本版改动）、`../README.md`（功能与口径）。
+---
+
+## 7. 附：会话里的健康手环卡片
+
+上面四个是 WebUI 页面；`/body` 在聊天里发出的是另一张图。它和页面读同一份 `BodyState`，
+只是排版更像手环 App：左边六个体征格子，右上大钟与天气，下面体感条、消化与睡眠，最底部是月经周期。
+
+<img src="images/body-card.png" width="460" alt="麦麦身体-健康手环卡片">
+
+*图 5 · 会话里 `/body` 的成品。三个进度环分别是健康（按分档变色）、睡眠（紫色，满环=睡够 8 小时）、
+月经（四段相位）。配色与尺寸在插件的 `[card]` 段里改：`theme` / `size` / `show_weather`。*
+
+密级说明：卡片是**快照**，只读状态、不推进仿真；渲染失败会退回文字版 `describe()`。
