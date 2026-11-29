@@ -3683,9 +3683,12 @@ class BodyEngine:
         # 月经周期对基础体温的影响（真实且显著，是临床判断排卵的依据）：
         # 排卵后孕激素升高使基础体温上移 0.3~0.5℃，行经前回落。
         # 依据 APK 元数据 ProgesteroneGland / Thermometer。
-        base += 0.40 * clamp(s.progesterone / 1.0, 0.0, 1.0)
+        # 2026-11-29 修：原来 0.40 + 0.25 叠加能顶到 +0.65℃，日历温度直接
+        # 冲到 37.4℃ 以上、被 UI 判成「低烧」。真实黄体期只抬高 0.3~0.45℃，
+        # 且与前列腺素并不总是同相。这里分别收到 0.30 / 0.15，峰值约 +0.45℃。
+        base += 0.30 * clamp(s.progesterone / 1.0, 0.0, 1.0)
         # 前列腺素 PGE2 是内源性致热原：经期可致低热（0.1~0.3℃）
-        base += 0.25 * clamp(s.prostaglandin, 0.0, 1.0)
+        base += 0.15 * clamp(s.prostaglandin, 0.0, 1.0)
         if s.exercising:
             # 强度分级产热（旧实现一律 +0.8）。
             _lvl = self._ex_level()

@@ -389,6 +389,28 @@ class LinkConfig(PluginConfigBase):
         ),
         json_schema_extra={"label": "时钟对齐", "group": "同步开关", "order": 3},
     )
+    inject_reply_to_replyer: bool = Field(
+        default=True,
+        description=(
+            "回复侧也带上身体：在回复器请求模型前，把一句身体摘要（约五六十字）追加进回复要求。\n"
+            "关闭后只有规划侧能看到身体状态，回复模型不知道她此刻的身体——"
+            "容易出现「我不饿」而血糖其实很低这类打架"
+        ),
+        json_schema_extra={"label": "回复侧也带身体摘要", "group": "同步开关", "order": 5},
+    )
+    inject_private: bool = Field(
+        default=True,
+        description="私聊里把身体状态注入模型（规划侧与回复侧共用）",
+        json_schema_extra={"label": "私聊注入身体", "group": "同步开关", "order": 6},
+    )
+    inject_group: bool = Field(
+        default=False,
+        description=(
+            "群聊里把身体状态注入模型（规划侧与回复侧共用）。默认关闭："
+            "群里提到心率、胃口这类细节容易显得怪，需要时再开"
+        ),
+        json_schema_extra={"label": "群聊注入身体", "group": "同步开关", "order": 7},
+    )
     share_state: bool = Field(
         default=False,
         description=(
@@ -735,6 +757,36 @@ class HabitsConfig(PluginConfigBase):
     )
 
 
+class CardConfig(PluginConfigBase):
+    """「/body」健康手环卡片的外观。只影响聊天里那张 PNG，不影响网页。"""
+
+    __ui_label__ = "健康手环卡片"
+    __ui_icon__ = "image"
+    __ui_order__ = 9
+
+    theme: str = Field(
+        default="dark",
+        description=(
+            "健康手环卡片的配色：dark（默认，深蓝底）或 light（浅色底）。\n"
+            "只认这两个值，填其它按 dark 处理"
+        ),
+        json_schema_extra={"label": "卡片配色（dark / light）", "group": "外观", "order": 0},
+    )
+    size: str = Field(
+        default="large",
+        description=(
+            "卡片尺寸：large（900×1200，默认，竖版信息铺得开）或 compact（780×980，紧凑）。\n"
+            "只认这两个值，填其它按 large 处理"
+        ),
+        json_schema_extra={"label": "卡片尺寸（large / compact）", "group": "外观", "order": 1},
+    )
+    show_weather: bool = Field(
+        default=True,
+        description="健康手环右上角是否显示室外天气、湿度与风速（拿不到时显示「天气未更新」）",
+        json_schema_extra={"label": "显示室外天气", "group": "外观", "order": 2},
+    )
+
+
 class LifeBodyConfig(PluginConfigBase):
     """麦麦身体插件配置。"""
 
@@ -755,3 +807,4 @@ class LifeBodyConfig(PluginConfigBase):
     immune: ImmuneConfig = Field(default_factory=ImmuneConfig)
     nutrition: NutritionConfig = Field(default_factory=NutritionConfig)
     habits: HabitsConfig = Field(default_factory=HabitsConfig)
+    card: CardConfig = Field(default_factory=CardConfig)

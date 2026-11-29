@@ -459,6 +459,20 @@ def _vital_text(key: str, value: float) -> str:
     return ""
 
 
+def _chat_scope_allows(inject_private: bool, inject_group: bool,
+                       session_id: str = "", group_id: str = "") -> bool:
+    """私聊 / 群聊两个开关是否允许当前会话注入身体状态。
+
+    群聊判定复用喂食侧那套（有 group_id，或 session_id 含 _group_ / 以 group: 开头）——
+    同一件事只留一处判据，免得两处说法不一致。
+    """
+
+    sid = str(session_id or "").strip().lower()
+    gid = str(group_id or "").strip()
+    is_group = bool(gid) or ("_group_" in sid) or sid.startswith("group:")
+    return bool(inject_group) if is_group else bool(inject_private)
+
+
 class LifeBodyPlugin(MaiBotPlugin):
     """麦麦身体插件。"""
 
@@ -3209,8 +3223,44 @@ class LifeBodyPlugin(MaiBotPlugin):
         # _body_prompt_note() 结尾那句"说到自己状态时请以此为准"重复。
         return CONFLICT_NOTE_TEXT
 
-    def _body_prompt_note(self) -> str:
+    def _reply_body_note(self) -> str:
+        """给回复模型看的身体自述（2026-11-29 改版）。
+
+        与规划侧同源：同样的健康、情绪、吃喝、生病这些**身体感受**，
+        但去掉心率 / 血压 / 血糖这类数字 —— 模型看到「心率 78」既做不了什么，
+        又容易被它当成台词念出来。也不带生活习惯与日程背景：
+        那两项是规划阶段才需要的决策上下文。
+
+        末尾不写「说到自己状态时请以此为准」：回复侧只提供事实，
+        指令交给 replyer 自己的提示词，避免每条回复都重复一句要求。
+        """
+
+        note = self._body_prompt_note(include_habits=False, include_link=False, tail="。")
+        try:
+            fix = self._conflict_note()
+        except (TypeError, ValueError, AttributeError):
+            fix = ""
+        inner = (fix or "").strip()
+        for prefix in ("【身体】", "【你此刻的身体】"):
+            if inner.startswith(prefix):
+                inner = inner[len(prefix):]
+                break
+        if inner.endswith("。"):
+            inner = inner[:-1]
+        if inner:
+            if note.endswith("。"):
+                note = note[:-1]
+            note = (note + "；" + inner) if note else ("【你此刻的身体】" + inner)
+            note += "。"
+        return note
+
+    def _body_prompt_note(self, *, include_habits: bool = True, include_link: bool = True,
+                         tail: str = "。说到自己状态时请以此为准，不要夸大也不要隐瞒。") -> str:
         """把此刻的身体压成一两句自然语言，供注入对话上下文。
+
+        include_habits / include_link 供回复侧复用：回复不需要「最近的生活状态」
+        与日程下一步这类背景，只要身体本身（2026-11-29）。
+        
 
         只取会影响说话的几项，不倾倒全部 66 个字段：注入的是给她看的提示，
         不是监看屏。健康、饮食与精力三项用词刻意保留口语感。
@@ -3222,7 +3272,8 @@ class LifeBodyPlugin(MaiBotPlugin):
         if s.health < 40:
             parts.append(f"身体很虚（健康 {s.health:.0f}/100）")
         elif s.health < 70:
-            parts.append(f"身体有点乏（健康 {s.health:.0f}/100）")
+            # 2026-11-29：原写作「身体有点乏」，模型容易读成「困」；改成「乏力」。
+            parts.append(f"身体有点乏力（健康 {s.health:.0f}/100）")
 
         if s.glucose < 3.9:
             parts.append(f"血糖偏低（{s.glucose:.1f} mmol/L），反应会迟钝些")
@@ -3275,7 +3326,7 @@ class LifeBodyPlugin(MaiBotPlugin):
         hb = float(getattr(s, "hb", 0.0) or 0.0)
         if 0.0 < hb < 112.0:
             parts.append(f"有点贫血（血红蛋白 {hb:.0f} g/L），容易累、上楼会喘")
-        if self._habits_inject:
+        if include_habits and self._habits_inject:
             _labels = {h[0]: h[1] for h in _habits.HABITS}
             _ids = _habits.active_list(s)
             if _ids:
@@ -3283,7 +3334,7 @@ class LifeBodyPlugin(MaiBotPlugin):
                 parts.append("最近的生活状态：" + "、".join(_shown))
         # ---- 联动侧的"下一步 / 心情参考 / 是否适合打扰"（v1.3.1）----
         # 只有联动开启、且对方给了数据时才出现；一律不写进身体状态。
-        _link = self._link
+        _link = self._link if include_link else None
         if _link is not None and getattr(self.config.link, "enabled", False):
             _data = getattr(_link, "_cache", None) or {}
             _nxt = _data.get("next_plan") if isinstance(_data, dict) else None
@@ -3315,11 +3366,7 @@ class LifeBodyPlugin(MaiBotPlugin):
 
         if not parts:
             return ""
-        return (
-            "【你此刻的身体】"
-            + "；".join(parts)
-            + "。说到自己状态时请以此为准，不要夸大也不要隐瞒。"
-        )
+        return "【你此刻的身体】" + "；".join(parts) + tail
 
     @HookHandler(
         "chat.receive.before_process",
@@ -3453,6 +3500,16 @@ class LifeBodyPlugin(MaiBotPlugin):
         if not self._ready or self._engine is None:
             return None
 
+        # 2026-11-29：注入场景（私聊 / 群聊 / 两者）。规划侧与回复侧共用同一个配置，
+        # 所以这里和下方的 replyer 钩子用的是同一个判定函数。
+        if not _chat_scope_allows(
+            bool(getattr(self.config.link, "inject_private", True)),
+            bool(getattr(self.config.link, "inject_group", True)),
+            str(kwargs.get("session_id") or ""),
+            str(kwargs.get("group_id") or ""),
+        ):
+            return None
+
         # 2026-11-19：两段注入的开关互相独立。
         #   note  —— 常规体征注入，受 link.enabled 且 link.inject_state 控制；
         #   fix   —— 体感冲突校正，只受 [conflict].enabled 控制。
@@ -3494,10 +3551,66 @@ class LifeBodyPlugin(MaiBotPlugin):
 
         return None
 
+    @HookHandler(
+        "maisaka.replyer.before_request",
+        name="body_context_replyer",
+        description="把一句身体摘要追加进回复要求，让回复模型也知道她此刻的身体",
+        mode=HookMode.BLOCKING,
+        order=HookOrder.LATE,
+        error_policy=ErrorPolicy.SKIP,
+    )
+    async def inject_body_context_replyer(self, **kwargs: Any) -> dict[str, Any] | None:
+        """回复侧注入（2026-11-29）。
+
+        为什么需要它：规划侧看到身体状态，不等于回复侧也看到。此前只挂了
+        planner.before_request，replyer 拿不到任何身体信息，于是出现过
+        「规划里写着血糖偏低、回复里说我不饿」这种自相矛盾。
+
+        为什么注入摘要而不是完整自述：replyer 每条消息都会请求模型，
+        完整自述几百字会持续放大 token 开销；这里只给会跟聊天打架的几项。
+
+        开关三层，任何一层关掉就不注入：
+          link.enabled + link.inject_state   —— 与规划侧共用主开关
+          link.inject_reply_to_replyer       —— 回复侧独立开关
+          link.inject_chat_scope             —— 私聊 / 群聊 / 两者
+        """
+
+        if not self._ready or self._engine is None:
+            return None
+
+        link = self.config.link
+        if not bool(getattr(link, "enabled", False)):
+            return None
+        if not bool(getattr(link, "inject_state", False)):
+            return None
+        if not bool(getattr(link, "inject_reply_to_replyer", True)):
+            return None
+        if not _chat_scope_allows(
+            bool(getattr(link, "inject_private", True)),
+            bool(getattr(link, "inject_group", True)),
+            str(kwargs.get("session_id") or ""),
+            str(kwargs.get("group_id") or ""),
+        ):
+            return None
+
+        try:
+            note = self._reply_body_note()
+        except (TypeError, ValueError, AttributeError) as exc:
+            self._get_logger().warning("回复侧身体摘要生成失败：%s: %s", type(exc).__name__, exc)
+            return None
+        if not note:
+            return None
+
+        extra = str(kwargs.get("extra_prompt") or "")
+        merged = (extra.rstrip() + "\n" + note) if extra.strip() else note
+        self._get_logger().debug("回复侧注入身体摘要：%s", note)
+        kwargs["extra_prompt"] = merged
+        return {"action": "continue", "modified_kwargs": kwargs}
+
     @Tool(
         "body_state",
-        description="查询麦麦此刻的身体状态：体征、体感、最近的活动与吃下去的东西",
-        brief_description="查麦麦的身体",
+        description="查询麦麦健康手环上的此刻状态：体征、体感、睡眠与最近吃下去的东西",
+        brief_description="看麦麦的健康手环",
         detailed_description=(
             "返回一段可以直接读的身体自述和一行紧凑摘要。"
             "适合在聊天里关心对方身体时调用；"
@@ -3673,7 +3786,7 @@ class LifeBodyPlugin(MaiBotPlugin):
             ),
         }
 
-    @Command("body", description="查看麦麦当前的身体状态", pattern=r"^/body$")
+    @Command("body", description="查看麦麦的健康手环：体征、体感、睡眠与月经一图概览", pattern=r"^/body$")
     async def handle_body_command(self, stream_id: str = "", **kwargs: Any) -> tuple[bool, str, bool]:
         """聊天里用 /body 查身体：先出一张状态图，出不了图就退回文字。"""
 
@@ -3690,19 +3803,41 @@ class LifeBodyPlugin(MaiBotPlugin):
 
         if not stream_id:
             return False
+        card_cfg = getattr(self.config, "card", None)
+        theme = str(getattr(card_cfg, "theme", "dark") or "dark")
+        size = str(getattr(card_cfg, "size", "large") or "large")
+        show_weather = bool(getattr(card_cfg, "show_weather", True))
+        total_h = float(self._s.t) / H2S + float(getattr(self._engine, "clock_offset", 0.0) or 0.0)
+        day_no = total_h / 24.0 + 1.0
+        date_text = weekday_text = ""
+        try:
+            _d = self._sleep_date(float(self._s.t))
+            date_text = _d.strftime("%Y-%m-%d")
+            weekday_text = "周" + "一二三四五六日"[_d.weekday()]
+        except Exception:  # 时间基准算不出来就不显示日期，不让整张图失败
+            pass
         try:
             html_text = build_html(
                 self._s,
                 cycle_enabled=bool(getattr(self.config.cycle, "enabled", False)),
+                theme=theme,
+                size=size,
+                day_no=day_no,
+                date_text=date_text,
+                weekday_text=weekday_text,
+                show_weather=show_weather,
             )
         except Exception as exc:  # 快照缺字段等构造期问题
             self.ctx.logger.warning("身体卡片 HTML 构建失败，退回文字: %s", exc)
             return False
         try:
+            from .body.card import SIZES as _CARD_SIZES
+            _w, _h = _CARD_SIZES.get(size, _CARD_SIZES["large"])
             result = await self.ctx.render.html2png(
                 html_text,
                 selector="#card",
-                viewport={"width": 780, "height": 900},
+                # 留 40px 给 body 的 padding，避免贴边被裁
+                viewport={"width": _w + 40, "height": _h + 40},
                 device_scale_factor=2.0,
             )
         except Exception as exc:
@@ -3727,8 +3862,8 @@ class LifeBodyPlugin(MaiBotPlugin):
 
     @HomeCard(
         "lifebody_card",
-        title="麦麦此刻的身体",
-        description="实时体征与体感，点击进入「麦麦身体」工作区",
+        title="麦麦的健康手环",
+        description="实时体征、体感与睡眠，点击进入「麦麦身体」工作区",
         content=[
             {"type": "markdown", "content": "身体正在后台以 10 秒一步的节奏持续运转。"},
             {"type": "actions", "actions": [{"label": "打开麦麦身体", "url": "/plugin-page?page=now"}]},
