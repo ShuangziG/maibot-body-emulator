@@ -72,8 +72,8 @@
     },
     {
       "id": "timeline",
-      "title": "体征时间线",
-      "description": "全天体征曲线、进食饮水事件流与采样回放",
+      "title": "体征与睡眠统计",
+      "description": "全天体征曲线、进食饮水事件流与采样回放，以及最近 7 夜睡眠图谱与日/周/月/年统计",
       "placement": "sidebar",
       "icon": "list",
       "mode": "custom",
@@ -108,6 +108,10 @@
               "required": false
             }
           }
+        },
+        "sleep": {
+          "api": "webui_sleep",
+          "version": "1"
         }
       }
     },

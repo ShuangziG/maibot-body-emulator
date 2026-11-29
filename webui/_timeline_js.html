@@ -2,11 +2,10 @@
 (function () {
   'use strict';
 
-  var STATE = { history: null, events: null, filter: '' };
+  var STATE = { history: null, events: null, sleep: null, tab: 'week', filter: '' };
 
   // 事件 kind -> 中文标签。必须覆盖 body/engine.py 里 Event() 实际发出的
   // 全部 20 种 kind，缺一个就会在界面上露出英文原值（如 sleep_stage）。
-  // 与 webui/_now_js.html 的 KIND_LABEL 保持同一套用词。
   var KIND_LABEL = {
     meal: '进食', drink: '饮水', urination: '排尿', stool: '排便',
     sleep_start: '入睡', sleep_end: '醒来', sleep_stage: '睡眠分期',
@@ -17,6 +16,10 @@
     menstrual_cycle: '月经周期',
     alert: '告警', critical: '危重', hospital: '送医'
   };
+
+  var COLLAPSE_KEY = 'mbe.timeline.collapse.v1';
+  var STAGE_NAME = { deep: '深睡', light: '浅睡', rem: '快速眼动', awake: '清醒', nap: '零星小睡' };
+  var TAB_NAME = { day: '日', week: '周', month: '月', year: '年' };
 
   function $(id) { return document.getElementById(id); }
   function txt(id, v) { var el = $(id); if (el) el.textContent = v; }
@@ -41,7 +44,58 @@
 
   var FONT = '11px system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif';
 
-  // 把一组系列换算成可视刻度区间。空数据返回 null。
+  // 这些变量定义在 .lb-root 上，从 documentElement 读不到（v1.3.2 踩过）。
+  function cssColor(name, fallback) {
+    try {
+      var root = document.querySelector('.lb-root') || document.body || document.documentElement;
+      var v = (getComputedStyle(root).getPropertyValue(name) || '').trim();
+      if (!v || v.indexOf('var(') === 0) return fallback;
+      return v;
+    } catch (e) { return fallback; }
+  }
+
+  function stageColors() {
+    return {
+      deep: cssColor('--series-1', '#2a78d6'),
+      light: cssColor('--series-2', '#eb6834'),
+      rem: cssColor('--series-3', '#1baf7a'),
+      awake: cssColor('--lb-muted', '#8a8a85'),
+      nap: cssColor('--series-4', '#eda100'),
+      muted: cssColor('--lb-muted', '#8a8a85'),
+      grid: cssColor('--lb-border', 'rgba(120,120,120,.18)'),
+      axis: cssColor('--chart-label', '#6e6d68'),
+      surface: cssColor('--lb-surface', '#fff')
+    };
+  }
+
+  function prep(canvas, cssH) {
+    if (!canvas) return null;
+    var dpr = window.devicePixelRatio || 1;
+    var w = Math.max(240, canvas.clientWidth || 480);
+    var h = cssH;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return { ctx: ctx, w: w, h: h, dpr: dpr };
+  }
+
+  // ---------- 时长/钟点格式化 ----------
+  function splitHours(h) {
+    var totalMin = Math.round((Number(h) || 0) * 60);
+    return { h: Math.floor(totalMin / 60), m: totalMin % 60 };
+  }
+  function hmText(h) {
+    var t = splitHours(h);
+    return t.h + ' 小时' + (t.m ? ' ' + t.m + ' 分钟' : '');
+  }
+  function hmHtml(h) {
+    var t = splitHours(h);
+    return t.h + '<small>小时</small> ' + t.m + '<small>分钟</small>';
+  }
+
+  // ---------- 全天曲线（原有） ----------
   function chartSpan(list) {
     var vals = [];
     list.forEach(function (s) {
@@ -51,14 +105,11 @@
     var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
     if (max - min < 1e-6) max = min + 1;
     var pad = (max - min) * 0.12;
-    // 非负量（体积、浓度）留白后可能出现负刻度，如胃容量 0 -> -100，须钳回 0
     var lo = min - pad;
     if (min >= 0.0) lo = Math.max(0, lo);
     return { min: lo, max: max + pad };
   }
 
-  // series 里带 axis:'right' 的走右轴，其余共用左轴。
-  // 血糖(mmol/L) 与胃内容物(mL) 量纲差两个数量级，同轴时血糖会被压成直线。
   function drawChart(canvas, series, labels, tickDigits) {
     if (!canvas) return;
     var ctx = canvas.getContext('2d');
@@ -73,7 +124,7 @@
 
     var css = getComputedStyle(canvas);
     var grid = css.getPropertyValue('--chart-grid').trim() || 'rgba(120,120,120,.18)';
-    var axis = css.getPropertyValue('--chart-axis').trim() || 'rgba(120,120,120,.45)';
+    var axis = css.getPropertyValue('--chart-label').trim() || 'rgba(120,120,120,.75)';
 
     var leftSeries = series.filter(function (s) { return s.axis !== 'right'; });
     var rightSeries = series.filter(function (s) { return s.axis === 'right'; });
@@ -129,6 +180,414 @@
     }
   }
 
+  // ---------- 睡眠：堆叠柱 ----------
+  // 手环那种按天堆叠：深睡 / 浅睡 / 快速眼动 / 清醒 / 零星小睡。
+  // 清醒是「在床但没睡着」，所以它是柱子的一部分，不是空白。
+  function drawStack(canvas, bars) {
+    var g = prep(canvas, 210);
+    if (!g || !bars || !bars.length) return;
+    var ctx = g.ctx, w = g.w, h = g.h, col = stageColors();
+    var padL = 36, padR = 8, padT = 8, padB = 20;
+    var iw = w - padL - padR, ih = h - padT - padB;
+    var maxV = 0;
+    bars.forEach(function (b) {
+      maxV = Math.max(maxV, (b.deep || 0) + (b.light || 0) + (b.rem || 0) + (b.awake || 0) + (b.nap || 0));
+    });
+    maxV = Math.max(1, Math.ceil(maxV));
+    var steps = 3;
+    ctx.font = FONT; ctx.fillStyle = col.axis; ctx.textAlign = 'left';
+    for (var i = 0; i <= steps; i++) {
+      var y = padT + ih * i / steps;
+      ctx.strokeStyle = col.grid;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + iw, y); ctx.stroke();
+      ctx.fillText((maxV - maxV * i / steps).toFixed(0), 2, y + 3.5);
+    }
+    var bw = iw / Math.max(1, bars.length);
+    var order = ['deep', 'light', 'rem', 'awake', 'nap'];
+    bars.forEach(function (b, idx) {
+      var x = padL + idx * bw + Math.max(1, bw * 0.18);
+      var wbar = Math.max(1.5, bw * 0.64);
+      var y = padT + ih;
+      order.forEach(function (k) {
+        var v = Number(b[k]) || 0;
+        if (v <= 0) return;
+        var hh = ih * v / maxV;
+        y -= hh;
+        ctx.fillStyle = col[k] || col.awake;
+        ctx.fillRect(x, y, wbar, hh);
+      });
+    });
+    // 轴标签：月视图只标 1/5/10/…，避免 31 个数字挤成一团
+    ctx.fillStyle = col.axis;
+    var labelEvery = bars.length > 14 ? Math.ceil(bars.length / 8) : 1;
+    bars.forEach(function (b, idx) {
+      if (idx % labelEvery !== 0 && idx !== bars.length - 1) return;
+      var label = String(b.label || '');
+      var lx = padL + idx * bw + bw / 2;
+      ctx.textAlign = 'center';
+      ctx.fillText(label, lx, h - 6);
+    });
+    ctx.textAlign = 'left';
+  }
+
+  // ---------- 睡眠：逐夜分期图 ----------
+  // segments = [[stage, 距入睡分钟, 持续分钟], ...]；段间空隙就是清醒。
+  function drawNight(canvas, night, cssH) {
+    var g = prep(canvas, cssH);
+    if (!g) return;
+    var ctx = g.ctx, w = g.w, h = g.h, col = stageColors();
+    var padL = cssH >= 110 ? 58 : 6, padR = 8, padT = 6, padB = 16;
+    var iw = w - padL - padR, ih = h - padT - padB;
+    var segs = (night && night.segments) || [];
+    var total = 0;
+    segs.forEach(function (s) { total = Math.max(total, (Number(s[1]) || 0) + (Number(s[2]) || 0)); });
+    if (!total || total <= 0) {
+      ctx.fillStyle = col.muted; ctx.font = FONT;
+      ctx.fillText('这一夜没有分期数据（旧存档回填的记录不含分段）', padL, padT + ih / 2);
+      return;
+    }
+    var lanes = ['deep', 'light', 'rem'];
+    var laneH = ih / lanes.length;
+    var showLabels = cssH >= 110;   // 7 夜表里的小图只有 54px，标签会叠成一团
+    if (showLabels) {
+      // 只在大图上画三条淡参考线，小图靠留白
+      ctx.strokeStyle = col.grid;
+      for (var li = 1; li < lanes.length; li++) {
+        var ly = padT + laneH * li;
+        ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(padL + iw, ly); ctx.stroke();
+      }
+    }
+    segs.forEach(function (s) {
+      var idx = lanes.indexOf(String(s[0]));
+      if (idx < 0) return;
+      var x = padL + iw * ((Number(s[1]) || 0) / total);
+      var wseg = Math.max(1, iw * ((Number(s[2]) || 0) / total));
+      var y = padT + ih - laneH * (idx + 1);
+      ctx.fillStyle = col[s[0]];
+      ctx.fillRect(x, y + laneH * 0.06, wseg, laneH * 0.88);
+    });
+    ctx.font = FONT; ctx.fillStyle = col.axis;
+    if (showLabels) {
+      ctx.textAlign = 'right';
+      lanes.forEach(function (k, idx) {
+        var y = padT + ih - laneH * (idx + 0.5);
+        ctx.fillText(STAGE_NAME[k], padL - 6, y + 3.5);
+      });
+    }
+    ctx.textAlign = 'left';
+    if (night.start && night.end) {
+      ctx.fillText(String(night.start), padL, h - 4);
+      ctx.textAlign = 'right';
+      ctx.fillText(String(night.end), padL + iw, h - 4);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  // ---------- 睡眠：分期圆环 ----------
+  function drawDonut(canvas, parts) {
+    if (!canvas) return;
+    var dpr = window.devicePixelRatio || 1;
+    var size = 132;
+    canvas.width = Math.round(size * dpr);
+    canvas.height = Math.round(size * dpr);
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    var col = stageColors();
+    var total = 0;
+    parts.forEach(function (p) { total += Math.max(0, Number(p.value) || 0); });
+    var cx = size / 2, cy = size / 2, r = size / 2 - 4;
+    if (total <= 0) {
+      ctx.strokeStyle = col.grid; ctx.lineWidth = 12;
+      ctx.beginPath(); ctx.arc(cx, cy, r - 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col.muted; ctx.font = FONT; ctx.textAlign = 'center';
+      ctx.fillText('无数据', cx, cy + 4);
+      return;
+    }
+    var ang = -Math.PI / 2;
+    parts.forEach(function (p) {
+      var v = Math.max(0, Number(p.value) || 0);
+      if (v <= 0) return;
+      var a2 = ang + Math.PI * 2 * v / total;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r, ang, a2);
+      ctx.closePath();
+      ctx.fillStyle = p.color || col.light;
+      ctx.fill();
+      ang = a2;
+    });
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.60, 0, Math.PI * 2);
+    ctx.fillStyle = col.surface;
+    ctx.fill();
+    ctx.fillStyle = col.axis; ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('分期构成', cx, cy + 4);
+  }
+
+  // ---------- 睡眠：渲染 ----------
+  function renderSleepCards(p) {
+    var box = $('sleep-cards');
+    if (!box) return;
+    var prev = p.prev || {};
+    var avgNight = (p.overview && p.overview.avg_night_h) || 0;
+    box.innerHTML =
+      '<div class="lb-sleep-stat"><div class="lb-sleep-stat-label">总睡眠时长</div>' +
+        '<div class="lb-sleep-stat-value">' + hmHtml(p.total_h) + '</div>' +
+        '<div class="lb-sleep-stat-hint">' + (p.nights || 0) + ' 夜合计' +
+        ((p.nap_h || 0) > 0 ? ' · 含小睡 ' + hmText(p.nap_h) : '') + '</div></div>' +
+      '<div class="lb-sleep-stat"><div class="lb-sleep-stat-label">平均起床时间</div>' +
+        '<div class="lb-sleep-stat-value">' + esc(p.avg_rise || '—') + '</div>' +
+        '<div class="lb-sleep-stat-hint">' + esc(prev.label || '上一期') + ' ' +
+        ((prev.nights || 0) ? (prev.nights + ' 夜') : '无记录') + '</div></div>' +
+      '<div class="lb-sleep-stat"><div class="lb-sleep-stat-label">平均就寝时间</div>' +
+        '<div class="lb-sleep-stat-value">' + esc(p.avg_bed || '—') + '</div>' +
+        '<div class="lb-sleep-stat-hint">日均睡眠 ' + num(avgNight, 1) + ' 小时</div></div>';
+  }
+
+  function renderSleepLegend() {
+    var box = $('sleep-legend');
+    if (box) {
+      var dot = {
+        deep: 'var(--series-1)', light: 'var(--series-2)', rem: 'var(--series-3)',
+        awake: 'var(--lb-muted)', nap: 'var(--series-4)'
+      };
+      box.innerHTML = ['deep', 'light', 'rem', 'awake', 'nap'].map(function (k) {
+        return '<span><i class="lb-dot" style="background:' + dot[k] + '"></i>' +
+          STAGE_NAME[k] + '</span>';
+      }).join('');
+    }
+  }
+
+  function renderOverview(p) {
+    var box = $('sleep-overview');
+    if (!box) return;
+    var o = p.overview || {};
+    box.innerHTML =
+      '<div class="lb-sleep-ov"><div class="lb-sleep-ov-label">日均总睡眠</div>' +
+        '<div class="lb-sleep-ov-value">' + hmHtml(o.avg_total_h) + '</div></div>' +
+      '<div class="lb-sleep-ov"><div class="lb-sleep-ov-label">日均夜间睡眠</div>' +
+        '<div class="lb-sleep-ov-value">' + hmHtml(o.avg_night_h) + '</div></div>' +
+      '<div class="lb-sleep-ov"><div class="lb-sleep-ov-label">日均零星小睡</div>' +
+        '<div class="lb-sleep-ov-value">' + hmHtml(o.avg_nap_h) + '</div></div>';
+  }
+
+  function judgeTag(pct, lo, hi) {
+    if (!isFinite(pct) || pct <= 0) return { cls: '', text: '—' };
+    if (pct < lo) return { cls: 'warn', text: '偏低' };
+    if (pct > hi) return { cls: 'warn', text: '偏高' };
+    return { cls: 'good', text: '正常' };
+  }
+
+  function renderJudge(p, refs) {
+    var box = $('sleep-judge');
+    var legend = $('sleep-legend-col');
+    if (!box) return;
+    var st = p.stage || {};
+    refs = refs || {};
+    var rows = [
+      { name: '深睡比例', pct: st.deep_pct, key: 'deep' },
+      { name: '浅睡比例', pct: st.light_pct, key: 'light' },
+      { name: '快速眼动比例', pct: st.rem_pct, key: 'rem' }
+    ];
+    var html = rows.map(function (r) {
+      var ref = refs[r.key] || {};
+      var tag = judgeTag(Number(r.pct), Number(ref.lo), Number(ref.hi));
+      return '<div class="lb-sleep-judge-row"><div class="lb-sleep-judge-main">' +
+        '<div class="lb-sleep-judge-name">' + r.name + ' ' + num(r.pct, 0) + '%</div>' +
+        '<div class="lb-sleep-judge-ref">参考 ' + num(ref.lo, 0) + '~' + num(ref.hi, 0) +
+        '% · ' + esc(ref.cite || '') + '</div></div>' +
+        '<span class="lb-sleep-tag ' + tag.cls + '">' + tag.text + '</span></div>';
+    }).join('');
+    var effRef = refs.eff || {};
+    var eff = Number(st.eff_pct) || 0;
+    var effTag = judgeTag(eff, Number(effRef.lo), 100);
+    html += '<div class="lb-sleep-judge-row"><div class="lb-sleep-judge-main">' +
+      '<div class="lb-sleep-judge-name">睡眠效率 ' + num(eff, 0) + '%</div>' +
+      '<div class="lb-sleep-judge-ref">参考 ≥' + num(effRef.lo, 0) + '% · ' +
+      esc(effRef.cite || '') + '</div></div>' +
+      '<span class="lb-sleep-tag ' + (effTag.text === '正常' ? 'good' : 'warn') + '">' +
+      (effTag.text === '正常' ? '正常' : '偏低') + '</span></div>';
+    var durRef = refs.dur || {};
+    var avgH = Number((p.overview || {}).avg_total_h) || 0;
+    var durTag = (avgH >= Number(durRef.lo) && avgH <= Number(durRef.hi))
+      ? '<span class="lb-sleep-tag good">正常</span>'
+      : '<span class="lb-sleep-tag warn">' + (avgH > Number(durRef.hi) ? '偏长' : '偏短') + '</span>';
+    html += '<div class="lb-sleep-judge-row"><div class="lb-sleep-judge-main">' +
+      '<div class="lb-sleep-judge-name">日均睡眠 ' + num(avgH, 1) + ' 小时</div>' +
+      '<div class="lb-sleep-judge-ref">参考 ' + num(durRef.lo, 0) + '~' + num(durRef.hi, 0) +
+      ' 小时 · ' + esc(durRef.cite || '') + '</div></div>' + durTag + '</div>';
+    box.innerHTML = html;
+
+    if (legend) {
+      legend.innerHTML = rows.map(function (r) {
+        var color = ({ deep: 'var(--series-1)', light: 'var(--series-2)', rem: 'var(--series-3)' })[r.key];
+        return '<div class="row"><span class="name"><i class="lb-dot" style="background:' + color +
+          '"></i>' + r.name.replace('比例', '') + '</span>' +
+          '<span class="val">' + num(r.pct, 0) + '%</span></div>';
+      }).join('');
+    }
+  }
+
+  function renderCompare(p) {
+    var box = $('sleep-compare');
+    if (!box) return;
+    var prev = p.prev || {};
+    var cur = Number((p.overview || {}).avg_total_h) || 0;
+    var old = Number(prev.avg_h) || 0;
+    var diff = cur - old;
+    var word = '持平';
+    if (diff > 0.05) word = '多 ' + num(diff, 1) + ' 小时';
+    else if (diff < -0.05) word = '少 ' + num(Math.abs(diff), 1) + ' 小时';
+    var maxV = Math.max(cur, old, 0.1);
+    var txtLine = (old > 0 || cur > 0)
+      ? ('本' + TAB_NAME[STATE.tab] + '日均 ' + num(cur, 1) + ' 小时，比' + esc(prev.label || '上一期') + word)
+      : '还没有可比较的上期数据';
+    box.innerHTML = '<div class="lb-sleep-compare-txt">' + txtLine + '</div>' +
+      '<div class="lb-sleep-compare-row"><span class="lbl">本' + TAB_NAME[STATE.tab] + '</span>' +
+        '<div class="lb-sleep-compare-bar"><i style="width:' + Math.max(2, 100 * cur / maxV) + '%"></i></div>' +
+        '<span class="num">' + num(cur, 1) + ' h/天</span></div>' +
+      '<div class="lb-sleep-compare-row"><span class="lbl">' + esc(prev.label || '上一期') + '</span>' +
+        '<div class="lb-sleep-compare-bar ghost"><i style="width:' + Math.max(2, 100 * old / maxV) + '%"></i></div>' +
+        '<span class="num">' + num(old, 1) + ' h/天</span></div>';
+  }
+
+  function renderNights(payload) {
+    var box = $('sleep-nights');
+    if (!box) return;
+    var nights = payload.nights || [];
+    txt('nights-sub', nights.length ? ('最近 ' + nights.length + ' 夜 · 留档 ' + (payload.days || 0) + ' 条') :
+      '暂无记录');
+    if (!nights.length) {
+      box.innerHTML = '<div class="lb-empty">还没有结算过的睡眠。今夜睡完就会出现在这里。</div>';
+      return;
+    }
+    box.innerHTML = nights.map(function (n, i) {
+      var parts = [];
+      parts.push(n.hours ? hmText(n.hours) : '0 小时');
+      parts.push(esc(n.start) + ' → ' + esc(n.end));
+      if (n.deep_h || n.light_h || n.rem_h) {
+        parts.push('深 ' + num(n.deep_h, 1) + ' · 浅 ' + num(n.light_h, 1) + ' · REM ' + num(n.rem_h, 1));
+      }
+      if (n.eff) parts.push('效率 ' + Math.round(n.eff * 100) + '%');
+      if (n.wakes) parts.push('夜醒 ' + n.wakes);
+      return '<div class="lb-sleep-night">' +
+        '<div class="lb-sleep-night-hd">' +
+          '<span class="lb-sleep-night-title">' + esc(fmtDate(n.date)) +
+            (n.live ? '<span class="live">正在睡</span>' : '') + '</span>' +
+          '<span class="lb-sleep-night-meta">' + parts.join(' · ') + '</span>' +
+        '</div>' +
+        '<canvas class="lb-night-canvas" data-idx="' + i + '" height="54"></canvas>' +
+      '</div>';
+    }).join('');
+    var canvases = box.querySelectorAll('canvas[data-idx]');
+    requestAnimationFrame(function () {
+      Array.prototype.forEach.call(canvases, function (cv) {
+        var idx = Number(cv.getAttribute('data-idx'));
+        drawNight(cv, nights[idx], 54);
+      });
+    });
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '—';
+    var p = String(iso).split('-');
+    if (p.length !== 3) return iso;
+    return Number(p[1]) + '月' + Number(p[2]) + '日';
+  }
+
+  function renderSleepDay(payload, period) {
+    var wrap = $('sleep-day');
+    var cv = $('sleep-day-canvas');
+    if (!wrap || !cv) return;
+    var isDay = STATE.tab === 'day';
+    wrap.hidden = !isDay;
+    if (!isDay) return;
+    var nights = payload.nights || [];
+    var n = nights[0];
+    if (!n) {
+      txt('sleep-day-meta', '—');
+      return;
+    }
+    txt('sleep-day-meta', fmtDate(n.date) + ' · ' + (n.start || '—') + ' → ' + (n.end || '—'));
+    requestAnimationFrame(function () { drawNight(cv, n, 150); });
+  }
+
+  function renderSleep() {
+    var payload = STATE.sleep;
+    if (!payload || payload.success === false) return;
+    var period = (payload.periods || {})[STATE.tab];
+    if (!period) return;
+    txt('sleep-range', period.label + (period.nights ? (' · ' + period.nights + ' 夜') : ''));
+    renderSleepCards(period);
+    renderSleepLegend();
+    // 日档只有一根柱子，信息量为零；当夜大分期图已经说得更清楚。
+    var isDay = STATE.tab === 'day';
+    var bars = $('sleep-bars');
+    var legend = $('sleep-legend');
+    if (bars) bars.style.display = isDay ? 'none' : '';
+    if (legend) legend.style.display = isDay ? 'none' : '';
+    if (!isDay) drawStack(bars, period.bars || []);
+    renderOverview(period);
+    drawDonut($('sleep-donut'), [
+      { value: (period.stage || {}).deep_pct || 0, color: stageColors().deep },
+      { value: (period.stage || {}).light_pct || 0, color: stageColors().light },
+      { value: (period.stage || {}).rem_pct || 0, color: stageColors().rem }
+    ]);
+    renderJudge(period, payload.refs || {});
+    renderCompare(period);
+    renderSleepDay(payload, period);
+    renderNights(payload);
+    txt('sleep-foot', '按夜留档保留 ' + (payload.archive_days || 365) + ' 天；就寝/起床取环形平均（跨零点不会算歪）。' +
+      '分期参考区间来自 REFERENCES，判读只对夜间睡眠生效。');
+  }
+
+  async function loadSleep() {
+    try {
+      var res = await window.maibot.query('sleep', {});
+      if (res && res.success === false) { showError(res.error || 'sleep 失败'); return; }
+      STATE.sleep = res || {};
+      renderSleep();
+      txt('hdr-generated', new Date().toLocaleTimeString());
+    } catch (e) {
+      showError('睡眠统计拉取失败：' + (e && e.message ? e.message : e));
+    }
+  }
+
+  // ---------- 折叠区（记忆状态） ----------
+  function readCollapse() {
+    try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}') || {}; }
+    catch (e) { return {}; }
+  }
+  function writeCollapse(state) {
+    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(state)); } catch (e) { /* 隐私模式忽略 */ }
+  }
+  function redrawAll() {
+    renderCharts();
+    renderReplay();
+    renderSleep();
+  }
+  function initCollapse() {
+    var saved = readCollapse();
+    Array.prototype.forEach.call(document.querySelectorAll('.lb-collapsible'), function (sec) {
+      var key = sec.getAttribute('data-key') || '';
+      var open = saved[key] === undefined ? true : !!saved[key];
+      sec.setAttribute('data-open', open ? '1' : '0');
+      var hd = sec.querySelector('.lb-collapse-hd');
+      if (!hd) return;
+      hd.addEventListener('click', function () {
+        var wasOpen = sec.getAttribute('data-open') === '1';
+        sec.setAttribute('data-open', wasOpen ? '0' : '1');
+        var st = readCollapse();
+        st[key] = !wasOpen;
+        writeCollapse(st);
+        // 画布在 display:none 里 clientWidth 为 0，展开后必须重画一次
+        if (!wasOpen) requestAnimationFrame(redrawAll);
+      });
+    });
+  }
+
+  // ---------- 其余渲染（原有逻辑） ----------
   function renderCharts() {
     var h = STATE.history || {};
     var s = h.series || {};
@@ -138,7 +597,6 @@
       { data: s.sbp, color: '#eb6834' },
       { data: s.dbp, color: '#1baf7a' }
     ], labels, 0);
-    // 血糖走左轴、胃内容物走右轴，避免 mL 的量级把血糖压平
     drawChart($('chart-gut'), [
       { data: s.glucose, color: '#eda100' },
       { data: s.gastric, color: '#6250d6', axis: 'right', tick: 0 }
@@ -178,7 +636,7 @@
       btn.addEventListener('click', function () {
         STATE.filter = btn.getAttribute('data-kind') || '';
         renderFilters();
-        loadEvents();
+        enqueue(loadEvents);
       });
     });
   }
@@ -186,7 +644,6 @@
   function renderEvents() {
     var ul = $('events');
     if (!ul) return;
-    // v1.3.1：滤掉分期切换事件（新版本已不再产生；旧存档里可能有很多）。
     var items = ((STATE.events && STATE.events.items) || []).filter(function (e) {
       return e && e.kind !== 'sleep_stage';
     });
@@ -262,6 +719,30 @@
     }
   }
 
+  // 宿主同一时刻只容忍 2 个 pending 请求（v1.3.0 踩过）；本页现在有 3 个查询，
+  // 统一排队串行执行。
+  var QUEUE = Promise.resolve();
+  function enqueue(fn) {
+    QUEUE = QUEUE.then(fn).catch(function (e) {
+      showError(String((e && e.message) || e));
+    });
+    return QUEUE;
+  }
+
+  function initTabs() {
+    var box = $('sleep-tabs');
+    if (!box) return;
+    box.querySelectorAll('[data-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        STATE.tab = btn.getAttribute('data-tab') || 'week';
+        box.querySelectorAll('[data-tab]').forEach(function (b) {
+          b.classList.toggle('on', b === btn);
+        });
+        renderSleep();
+      });
+    });
+  }
+
   function boot() {
     var now = $('btn-now');
     if (now) now.addEventListener('click', function () { window.maibot.navigate('now', {}); });
@@ -270,24 +751,37 @@
     var vt = $('btn-vitals');
     if (vt) vt.addEventListener('click', function () { window.maibot.navigate('vitals', {}); });
     var rf = $('btn-refresh');
-    if (rf) rf.addEventListener('click', function () { loadHistory(); loadEvents(); });
+    if (rf) rf.addEventListener('click', function () {
+      enqueue(loadHistory);
+      enqueue(loadEvents);
+      enqueue(loadSleep);
+    });
     var sel = $('sel-hours');
-    if (sel) sel.addEventListener('change', function () { loadHistory(); });
-    loadHistory();
-    loadEvents();
-    setInterval(loadHistory, 60000);
+    if (sel) sel.addEventListener('change', function () { enqueue(loadHistory); });
+
+    initCollapse();
+    initTabs();
+    enqueue(loadHistory);
+    enqueue(loadEvents);
+    enqueue(loadSleep);
+
+    setInterval(function () { enqueue(loadHistory); }, 60000);
+    setInterval(function () { enqueue(loadSleep); }, 300000);
     window.addEventListener('maibot:context', function (ev) {
       var ctx = ev && ev.detail;
       if (!ctx) return;
       txt('hdr-theme', ctx.theme === 'dark' ? '暗色' : '亮色');
-      renderCharts();
+      redrawAll();
     });
-    window.addEventListener('resize', function () { renderCharts(); });
+    window.addEventListener('resize', function () {
+      renderCharts();
+      renderSleep();
+    });
   }
 
   window.maibot.ready.then(function (ctx) {
     txt('hdr-theme', ctx && ctx.theme === 'dark' ? '暗色' : '亮色');
-    txt('hdr-version', '麦麦身体');
+    txt('hdr-version', '麦麦身体 v1.4.1');
     boot();
   });
 })();
