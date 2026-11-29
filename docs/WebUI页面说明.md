@@ -268,7 +268,7 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 上面四个是 WebUI 页面；`/body` 在聊天里发出的是另一张图。它和页面读同一份 `BodyState`，
 只是排版更像手环 App：左边六个体征格子，右上大钟与天气，下面体感条、消化与睡眠，最底部是月经周期。
 
-<img src="images/body-card.png" width="460" alt="麦麦身体-健康手环卡片">
+<img src="images/body-card-v2.png" width="460" alt="麦麦身体-健康手环卡片">
 
 *图 5 · 会话里 `/body` 的成品。三个进度环分别是健康（按分档变色）、睡眠（紫色，满环=睡够 8 小时）、
 月经（四段相位）。配色与尺寸在插件的 `[card]` 段里改：`theme` / `size` / `show_weather`。*
