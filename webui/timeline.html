@@ -199,9 +199,9 @@
 
   <div class="lb-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:14px" id="counts"></div>
 
-  <section class="lb-card lb-collapsible" data-key="charts" data-open="1" style="margin-bottom:14px">
-    <div class="lb-card-hd">
-      <button type="button" class="lb-collapse-hd"><span class="lb-caret" aria-hidden="true">▾</span><h2>全天曲线</h2></button>
+  <details class="lb-card lb-details" data-key="charts" open style="margin-bottom:14px">
+    <summary class="lb-card-hd">
+      <h2>全天曲线</h2>
       <span class="lb-card-sub">
         <select id="sel-hours" class="lb-btn" style="padding:4px 10px">
           <option value="6">近 6 小时</option>
@@ -210,8 +210,8 @@
           <option value="48">近 48 小时</option>
         </select>
       </span>
-    </div>
-    <div class="lb-collapse-body">
+    </summary>
+    <div class="lb-details-body">
       <div class="lb-charts">
         <div>
           <div class="lb-chart-legend">
@@ -230,7 +230,7 @@
         </div>
       </div>
     </div>
-  </section>
+  </details>
 
   <section class="lb-card" id="sleep-card" style="margin-bottom:14px">
     <div class="lb-card-hd">
@@ -265,41 +265,41 @@
     <div class="lb-sleep-foot" id="sleep-foot"></div>
   </section>
 
-  <section class="lb-card lb-collapsible" data-key="nights" data-open="1" style="margin-bottom:14px">
-    <div class="lb-card-hd">
-      <button type="button" class="lb-collapse-hd"><span class="lb-caret" aria-hidden="true">▾</span><h2>最近 7 夜</h2></button>
+  <details class="lb-card lb-details" data-key="nights" open style="margin-bottom:14px">
+    <summary class="lb-card-hd">
+      <h2>最近 7 夜</h2>
       <span class="lb-card-sub" id="nights-sub">—</span>
-    </div>
-    <div class="lb-collapse-body">
+    </summary>
+    <div class="lb-details-body">
       <div class="lb-sleep-nights" id="sleep-nights"><div class="lb-empty">暂无夜间记录</div></div>
     </div>
-  </section>
+  </details>
 
-  <section class="lb-card lb-collapsible" data-key="events" data-open="1" style="margin-bottom:14px">
-    <div class="lb-card-hd">
-      <button type="button" class="lb-collapse-hd"><span class="lb-caret" aria-hidden="true">▾</span><h2>事件流</h2></button>
+  <details class="lb-card lb-details" data-key="events" open style="margin-bottom:14px">
+    <summary class="lb-card-hd">
+      <h2>事件流</h2>
       <span class="lb-card-sub" id="ev-total">—</span>
-    </div>
-    <div class="lb-collapse-body">
+    </summary>
+    <div class="lb-details-body">
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px" id="filters"></div>
       <ul class="lb-ev" id="events"><li><span class="lb-empty">暂无事件</span></li></ul>
     </div>
-  </section>
+  </details>
 
-  <section class="lb-card lb-collapsible" data-key="replay" data-open="1">
-    <div class="lb-card-hd">
-      <button type="button" class="lb-collapse-hd"><span class="lb-caret" aria-hidden="true">▾</span><h2>采样回放</h2></button>
+  <details class="lb-card lb-details" data-key="replay">
+    <summary class="lb-card-hd">
+      <h2>采样回放</h2>
       <span class="lb-card-sub" id="replay-hint">最近 40 个采样点，从旧到新</span>
-    </div>
-    <div class="lb-collapse-body">
-      <div style="overflow:auto">
+    </summary>
+    <div class="lb-details-body">
+      <div class="lb-replay-wrap">
         <table class="lb-table" id="replay-table">
           <thead><tr><th>时刻</th><th>天</th><th>心率</th><th>血压</th><th>血糖</th><th>体温</th><th>精力</th><th>胃</th></tr></thead>
           <tbody><tr><td colspan="8"><span class="lb-empty">—</span></td></tr></tbody>
         </table>
       </div>
     </div>
-  </section>
+  </details>
 
   <div class="lb-foot">
     事件来自引擎的离散行为发射；曲线来自插件内存环形缓冲，重启后由存档恢复最近的采样点。
@@ -317,6 +317,17 @@
   .lb-chip{padding:5px 11px;border-radius:999px;border:1px solid var(--lb-border);background:var(--lb-surface);font-size:12px;cursor:pointer;color:var(--lb-fg);font-family:inherit;transition:.15s}
   .lb-chip.on{background:var(--lb-primary);color:var(--lb-primary-fg);border-color:transparent}
   .lb-chip:hover{border-color:var(--lb-primary)}
+
+  /* 折叠：原生 details/summary，与食物库同一套交互（v1.4.1） */
+  details.lb-details>summary{list-style:none;display:flex;align-items:center;gap:10px;cursor:pointer;flex-wrap:wrap;justify-content:flex-start}
+  details.lb-details>summary.lb-card-hd h2{order:1;margin:0}
+  details.lb-details>summary.lb-card-hd .lb-card-sub{order:2;margin-left:auto}
+  details.lb-details>summary::-webkit-details-marker{display:none}
+  details.lb-details>summary::before{content:"\25B8";color:var(--lb-muted);font-size:12px;transition:transform .15s;display:inline-block}
+  details.lb-details[open]>summary::before{content:"\25BE"}
+  details.lb-details>summary:hover h2{color:var(--lb-primary)}
+  .lb-details-body{margin-top:10px}
+  .lb-replay-wrap{overflow:auto;max-height:340px}
 </style>
 <script>
 (function () {
@@ -889,20 +900,15 @@
   }
   function initCollapse() {
     var saved = readCollapse();
-    Array.prototype.forEach.call(document.querySelectorAll('.lb-collapsible'), function (sec) {
-      var key = sec.getAttribute('data-key') || '';
-      var open = saved[key] === undefined ? true : !!saved[key];
-      sec.setAttribute('data-open', open ? '1' : '0');
-      var hd = sec.querySelector('.lb-collapse-hd');
-      if (!hd) return;
-      hd.addEventListener('click', function () {
-        var wasOpen = sec.getAttribute('data-open') === '1';
-        sec.setAttribute('data-open', wasOpen ? '0' : '1');
+    Array.prototype.forEach.call(document.querySelectorAll('details.lb-details'), function (d) {
+      var key = d.getAttribute('data-key') || '';
+      if (saved[key] !== undefined) d.open = !!saved[key];
+      d.addEventListener('toggle', function () {
         var st = readCollapse();
-        st[key] = !wasOpen;
+        st[key] = d.open;
         writeCollapse(st);
-        // 画布在 display:none 里 clientWidth 为 0，展开后必须重画一次
-        if (!wasOpen) requestAnimationFrame(redrawAll);
+        // 折叠时 canvas 的 clientWidth 为 0，展开后必须重画
+        if (d.open) requestAnimationFrame(redrawAll);
       });
     });
   }

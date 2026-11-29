@@ -569,20 +569,15 @@
   }
   function initCollapse() {
     var saved = readCollapse();
-    Array.prototype.forEach.call(document.querySelectorAll('.lb-collapsible'), function (sec) {
-      var key = sec.getAttribute('data-key') || '';
-      var open = saved[key] === undefined ? true : !!saved[key];
-      sec.setAttribute('data-open', open ? '1' : '0');
-      var hd = sec.querySelector('.lb-collapse-hd');
-      if (!hd) return;
-      hd.addEventListener('click', function () {
-        var wasOpen = sec.getAttribute('data-open') === '1';
-        sec.setAttribute('data-open', wasOpen ? '0' : '1');
+    Array.prototype.forEach.call(document.querySelectorAll('details.lb-details'), function (d) {
+      var key = d.getAttribute('data-key') || '';
+      if (saved[key] !== undefined) d.open = !!saved[key];
+      d.addEventListener('toggle', function () {
         var st = readCollapse();
-        st[key] = !wasOpen;
+        st[key] = d.open;
         writeCollapse(st);
-        // 画布在 display:none 里 clientWidth 为 0，展开后必须重画一次
-        if (!wasOpen) requestAnimationFrame(redrawAll);
+        // 折叠时 canvas 的 clientWidth 为 0，展开后必须重画
+        if (d.open) requestAnimationFrame(redrawAll);
       });
     });
   }
