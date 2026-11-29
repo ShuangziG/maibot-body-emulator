@@ -165,7 +165,7 @@
 三个入口：`body_state` 读身体状态、`body_eat` 记账吃喝、`/body` 在会话里出**健康手环卡片**；另有首页卡 `麦麦的健康手环`。
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card.png" width="520" alt="麦麦身体-健康手环卡片">
+  <img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-v2.png" width="520" alt="麦麦身体-健康手环卡片">
 </p>
 
 <p align="center"><sub>在会话里发 <code>/body</code>，她回的就是这张卡片：左边六个体征格子，右边大钟与天气，下面体感条、消化与睡眠，最底部是月经周期；健康 / 睡眠 / 月经各有一个进度环。</sub></p>
