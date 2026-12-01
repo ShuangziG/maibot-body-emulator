@@ -57,7 +57,7 @@ from .body import habits as _habits
 from .config import LifeBodyConfig
 from .link import LifeLink
 
-PLUGIN_VERSION = "1.4.1"
+PLUGIN_VERSION = "1.4.2"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
