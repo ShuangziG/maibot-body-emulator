@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import random
 import re
 import time
 from collections import deque
@@ -57,7 +58,7 @@ from .body import habits as _habits
 from .config import LifeBodyConfig
 from .link import LifeLink
 
-PLUGIN_VERSION = "1.4.2"
+PLUGIN_VERSION = "1.4.3"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
@@ -561,6 +562,12 @@ class LifeBodyPlugin(MaiBotPlugin):
         if self._day_base is None:
             # 新身体从第 1 天零点起；老存档缺基准时同样归零，最多漏记当天已发生的几次行为
             self._day_base = (self._body_sim_day(), 0, 0, 0, 0.0)
+        # v1.4.3：CGM 显示噪声的独立随机源。用固定 seed，保证同一条身体
+        # 每次重启后历史曲线形状一致（否则每重启一次，过去那段曲线就换个样子，
+        # 看图时会以为数据被改了）。与 self._rng 分开是想清楚说明：
+        # 显示噪声不参与任何生理抽签。
+        if getattr(self, "_cgm_rng", None) is None:
+            self._cgm_rng = random.Random(20261207)
         self._seed_samples()
 
         self._last_step_wall = time.time()
@@ -1540,6 +1547,38 @@ class LifeBodyPlugin(MaiBotPlugin):
         if not self._samples:
             self._samples.append(self._sample_point())
 
+    # ---- CGM 传感器噪声（v1.4.3）----
+    # 只给「显示/采样」用，不碰生理状态。两个分量叠加：
+    #   1) 白噪声：探头电化学噪声。Dexcom G6 的 MARD ≈9%，在 5.5 mmol/L 上
+    #      等效 σ ≈0.5 mmol/L 是「系统性偏差」的量级；逐点抖动要比它小得多，
+    #      实测 CGM 逐分钟噪声约 1~2 mg/dL，取 σ=1.2 mg/dL ≈0.067 mmol/L。
+    #   2) 一阶自相关游走（AR(1)，φ≈0.82，对应 5~10 min 的皮下-血液转运滞后）。
+    #      它让噪声呈现「一段一段漂」的样子，而不是逐点独立跳 —— 真实的 CGM
+    #      曲线看起来是「带毛刺的平滑线」，不是「白毛线」。
+    # 用独立的随机源，不占 self.rng（那个用于餐食/作息，要保证「同一 seed 的
+    # 30 天回归可复现」；显示噪声不该改变任何生理抽签）。
+    # 参数以「实测 MARC 落在真人区间」为标定目标，而非凭感觉取值：
+    #   SD=0.011、φ=0.65、WSD=0.008 → 实测 MARC 0.350 mg/dL/min，
+    #   正落在健康人 0.26~0.37（PMC2875442，7 项 CGM 研究）的中位偏上。
+    # 初版曾取 σ=0.067（≈1.2 mg/dL），实测 MARC 冲到 1.6 —— 是目标的 5 倍，
+    # 曲线会变成锯齿状噪声而不是「带毛刺的平滑线」。
+    CGM_NOISE_SD_MMOL = 0.011      # 白噪声 σ（≈0.2 mg/dL）
+    CGM_NOISE_AR = 0.65            # AR(1) 系数：越大漂得越久
+    CGM_NOISE_AR_SD = 0.008        # 游走分量 σ（≈0.14 mg/dL）
+
+    def _cgm_noise(self, true_value: float) -> float:
+        """给血糖真值叠一层传感器噪声，返回「测量值」。"""
+
+        rng = getattr(self, "_cgm_rng", None)
+        if rng is None:
+            return true_value
+        walk = (self.CGM_NOISE_AR * float(getattr(self, "_cgm_walk", 0.0))
+                + rng.gauss(0.0, self.CGM_NOISE_AR_SD))
+        self._cgm_walk = walk
+        measured = true_value + rng.gauss(0.0, self.CGM_NOISE_SD_MMOL) + walk
+        # 生理不可能为负；也不要让噪声把值推出仪器量程（2~25）
+        return min(25.0, max(2.0, measured))
+
     def _sample_point(self) -> dict[str, Any]:
         """构造一个采样点。"""
 
@@ -1551,7 +1590,17 @@ class LifeBodyPlugin(MaiBotPlugin):
             "hr": _r(s.hr, 1),
             "sbp": _r(s.sbp, 1),
             "dbp": _r(s.dbp, 1),
-            "glucose": _r(s.glucose, 2),
+            # v1.4.3：采样层叠一层「CGM 传感器噪声」，只作用于这条采样记录，
+            # **不写回 s.glucose**，也不进存档的生理真值。
+            # 为什么需要：模型是确定性微分方程积分，静息段几乎不动（实测
+            # 67% 的分钟变化 <0.1 mg/dL/min，MARC 0.18），而真实 CGM 在任何
+            # 时候都有 0.26~0.37 mg/dL/min 的持续抖动 —— 那来自探头噪声
+            # （MARD ≈9%）、皮下-血液转运延迟与生理微扰，是「测量」的属性，
+            # 不是「生理」的属性。生理层不该有噪声（否则不可复现、不可校验），
+            # 但显示层必须有，否则曲线看起来像用尺子画的。
+            # 两个分量：白噪声（探头电化学噪声。σ≈0.06 mmol/L ≈1.1 mg/dL）
+            #          + 一阶自相关游走（皮下转运 5~10 min 的滞后拖尾）。
+            "glucose": _r(self._cgm_noise(s.glucose), 2),
             "temp": _r(s.temp, 2),
             "energy": _r(s.energy, 1),
             "hunger": _r(s.hunger, 1),

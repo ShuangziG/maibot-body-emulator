@@ -51,6 +51,15 @@ class BodyState:
     glucose: float = 5.0      # 血糖 mmol/L          [APK: BS]
     insulin: float = 0.3      # 胰岛素相对单位       [APK: Insulin]
     glycogen: float = 400.0   # 肝糖原 g             [APK: GS]
+    # ---- 肌糖原（v1.4.3 新增）----
+    # 之前只有肝糖原一个池，肌肉那 300~400 g 的储备完全缺席。二者生理角色不同：
+    #   · 肝糖原分解成葡萄糖进血，负责**维持血糖**（禁食、夜间、运动初期）；
+    #   · 肌糖原只在肌细胞内糖解，**缺葡萄糖-6-磷酸酶**，不能回补血糖
+    #     （参考文献 [R62]，Hargreaves 2020），只供肌肉自己用。
+    # 于是它有两条与肝糖原相反的性质：吃了饭由胰岛素驱动填充、运动时才消耗；
+    # 而且无论它多满或多空，都不会直接改变血糖 —— 这正是本版新增它的原因：
+    # 让「运动后为什么饿」和「为什么练完不低血糖」有了正确的账本。
+    muscle_glycogen: float = 300.0   # 肌糖原 g（上限 MUSCLE_GLYCOGEN_MAX）
     atp: float = 1.0          # 细胞能量 0..1        [APK: ATP]
     lactate: float = 1.0      # 血乳酸 mmol/L        [APK: Lactic]
 
