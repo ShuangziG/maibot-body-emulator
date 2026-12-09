@@ -263,6 +263,93 @@ FOOD_ALIASES = [
 ]
 
 
+# ---- 泛称 -> 具体菜（v1.4.3）----
+# 用户反馈：日程只写「盖饭」这种泛称，身体却只吃到「米饭 + 汤」。
+# 根因与「外卖」那次同源，但更隐蔽：FOOD_ALIASES 里写着 ("盖饭", ["Rice"])，
+# 于是「盖饭」被降级成一碗白米饭（200 mL），远低于 MEAL_TARGET_ML 620，
+# 随后被 ensure_meal_size 按"补够七分饱"塞进一碗汤 —— 端出来就是「米饭 + 汤」。
+# 修复思路不是给盖饭加噪声，而是承认：泛称背后**库里明明有具体菜**。
+# 食物库里躺着卤肉饭/咖喱饭/煲仔饭/石锅拌饭这些现成的盖饭，就该挑一个出来。
+#
+# 设计要求：
+#   1. 只在这些词**单独出现**、且文本里没有更具体菜名时才接管，
+#      否则「黄焖鸡米饭外卖」会被再叠一份随机盖饭。
+#   2. 用文本哈希定种，同一段日程重放/回填结果一致，否则同一顿饭
+#      每次重放都换个菜，历史对不上。
+#   3. 候选必须是**一份完整的主食菜**（自带饭与浇头），不再补饭、不再补汤。
+GENERIC_WORDS = {
+    "盖饭": "盖饭", "盖浇饭": "盖饭", "盖浇": "盖饭", "浇饭": "盖饭",
+}
+
+# 泛称 -> 从库里挑具体菜的候选池。键是 GENERIC_WORDS 的值。
+# 每项都是"一份就是一顿"的完整菜，容积 350~500 mL，配菜已含在里面。
+GENERIC_POOLS = {
+    # 盖饭：中式快餐里最常见的一类。全部是库里已有的具体条目，
+    # 不再拼「米饭 + 某菜」——那样两份分开记，等于一碗饭配一勺浇头，
+    # 既不是盖饭的量，也不会显示成盖饭。
+    "盖饭": [
+        "BraisedPorkRice",      # 卤肉饭      350 mL / 446 kcal
+        "CurryRice",            # 咖喱饭      400 mL / 466 kcal
+        "ClaypotRice",          # 煲仔饭      400 mL / 486 kcal
+        "Bibimbap",             # 石锅拌饭     450 mL / 496 kcal
+        "EggFriedRice",         # 蛋炒饭      350 mL / 404 kcal
+        "YangzhouFriedRice",    # 扬州炒饭     400 mL / 484 kcal
+    ],
+}
+
+TAKEOUT_WORDS = ("外卖", "点外卖", "叫外卖", "点了一份外卖", "叫了个外卖", "订外卖")
+
+TAKEOUT_POOL = [
+    ["BraisedChickenRice", "Rice", "SeaweedSoup"],      # 黄焖鸡米饭 + 紫菜汤
+    ["Rice", "KungPaoChicken", "TomatoEggSoup"],        # 宫保鸡丁盖饭
+    ["Rice", "RedBraisedPork", "StirFriedGreens"],      # 红烧肉盖饭
+    ["BeefNoodles", "CucumberSalad"],                   # 牛肉面
+    ["YangzhouFriedRice", "TomatoEggSoup"],             # 扬州炒饭
+    ["Rice", "MapoTofu", "KelpTofuSoup"],               # 麻婆豆腐盖饭
+    ["Rice", "FishWithPickles", "StirFriedGreens"],     # 酸菜鱼
+    ["Malatang"],                                       # 麻辣烫
+    ["FriedChicken", "Coke"],                           # 炸鸡 + 可乐
+    ["ClaypotRice", "KelpTofuSoup"],                    # 煲仔饭
+    ["Rice", "TwiceCookedPork", "StirFriedGreens"],     # 回锅肉
+    ["Dumplings"],                                      # 饺子
+]
+
+
+def _text_seed(s: str) -> int:
+    """文本 -> 稳定的非负种子。
+
+    同一段日程文本在重放、回填、重启后必须解析出同一顿饭，
+    否则历史曲线里同一餐会前后变成不同的菜，对不上账。
+    """
+    seed = 0
+    for ch in s:
+        seed = (seed * 131 + ord(ch)) & 0x7FFFFFFF
+    return seed
+
+
+def _generic_pick(s: str, limit: int):
+    """文本里只有泛称（盖饭这类）时，从库里挑一份具体菜。
+
+    返回 (keys, matched_word)；没命中泛称时返回 (None, None)。
+    只在文本确实出现泛称时接管，调用方负责判断"是否已有更具体的菜"。
+    """
+    hit = None
+    for word in GENERIC_WORDS:
+        if word in s:
+            # 长词优先：「盖浇饭」不能被「盖饭」半截抢走（两者其实同义，这里仍取最长命中）
+            if hit is None or len(word) > len(hit):
+                hit = word
+    if hit is None:
+        return None, None
+    pool = GENERIC_POOLS.get(GENERIC_WORDS[hit])
+    if not pool:
+        return None, None
+    avail = [k for k in pool if k in FOODS]
+    if not avail:
+        return None, None
+    return [avail[_text_seed(s) % len(avail)]][:limit], hit
+
+
 def parse_menu(text: str, limit: int = 6) -> list:
     """从一段日程/聊天文本里抽出食物 key 列表（去重、保序）。
 
@@ -292,6 +379,35 @@ def parse_menu(text: str, limit: int = 6) -> list:
             start = idx + len(word)
             if len(found) >= limit:
                 return found[:limit]
+
+    # v1.4.3：泛称（「盖饭」）优先落到库里现成的具体菜。
+    # 这条必须排在「外卖」之前，并且只在**没有认出更具体的菜**时生效：
+    #   · 「盖饭」        -> 挑一份卤肉饭/咖喱饭/煲仔饭…（本轮修复的目标）
+    #   · 「红烧肉盖饭」  -> 已经认出 RedBraisedPork，属具体菜名，不接管
+    #   · 「黄焖鸡米饭外卖」 -> 已认出具体菜，不接管
+    # 旧实现把「盖饭」硬映射成 Rice，一碗 200 mL 的白饭不够 620 mL，
+    # 又被补足逻辑塞进一碗汤，最终显示成用户看到的「米饭 + 汤」。
+    has_concrete = any(k in FOODS and FOODS[k].group == "菜品" for k in found)
+    if not has_concrete:
+        picked, word = _generic_pick(s, limit)
+        if picked:
+            # 泛称已经给出了完整一份主菜，文本里若还顺带认出主食/汤
+            # （「盖饭配汤」），保留它们，但去掉被降级的白米饭。
+            extra = [k for k in found if k != "Rice"]
+            merged = list(picked)
+            for k in extra:
+                if k not in merged:
+                    merged.append(k)
+            return merged[:limit]
+
+    # v1.4.3：认出「外卖」但没认出任何具体食物 —— 抽一份具体外卖菜，
+    # 而不是把空列表交给调用方去随机配餐（那样会得到「米饭+汤」这类泛化组合）。
+    # 注意只在 found 为空时生效：写了「黄焖鸡米饭外卖」的文本已经命中具体菜，
+    # 这时不能再叠一份随机菜。
+    if not found and any(w in s for w in TAKEOUT_WORDS):
+        # 用文本哈希做种子，保证同一段日程文本每次解析结果一致
+        # （否则同一顿饭在重放/回填时会变成不同的菜，历史对不上）。
+        return list(TAKEOUT_POOL[_text_seed(s) % len(TAKEOUT_POOL)])[:limit]
     return found[:limit]
 
 
@@ -311,11 +427,19 @@ def is_plain_food(text: str) -> bool:
 
     True 表示不必再调模型：香蕉、牛奶、鸡蛋、米饭这类单一食材，
     以及直接给出的英文 key。
+
+    v1.4.3：泛称（「盖饭」「盖浇饭」）也算 True。
+    它们已经由 GENERIC_POOLS 解析成库里现成的一份完整菜（卤肉饭、煲仔饭…），
+    再送模型拆一次，模型只会照着菜名字面拆回「米饭 + 猪肉」，
+    把刚挑好的盖饭又打散成"一碗饭配一勺浇头"——正好是这次要修的现象。
     """
     s = str(text or "").strip()
     if not s:
         return False
     if s in FOODS:
+        return True
+    # 泛称已被解析成具体完整菜，不要再拆。
+    if s in GENERIC_WORDS:
         return True
     if s in _DISH_WORDS:
         return False
