@@ -1,0 +1,180 @@
+<script>
+/* ====================================================================
+   皮肤 × 明暗部件（v1.5.0 修订）—— 由 _build.py 拼到每个页面的 js 之后。
+   只做四件事，全部包在 try/catch 里，绝不向外抛异常打断页面逻辑：
+     1. 调 window.maibot.query('ui', {}) 拿 style，给 .lb-root（和 <html>）挂 data-skin；
+     2. 明暗跟随宿主：宿主切主题会给 <html> 加 .dark 并推 maibot:context，
+        这里把 theme 一起落到 data-theme，两种信号都认（CSS 两种写法都写了）；
+     3. 把 #hdr-theme 换成「皮肤 · 大字报 · 暗色」，用 MutationObserver 顶住页面回写；
+     4. 页面 js 里写死的旧图表配色（canvas strokeStyle）换成当前皮肤的 --series-*。
+   皮肤或明暗真的变了才触发一次重绘（派一个带 __lbSynthetic 的 maibot:context，
+   页面自己的监听会重拉/重画；本部件的监听会忽略它，避免自激）。
+   ==================================================================== */
+(function () {
+  'use strict';
+
+  var SKINS = { poster: '大字报', monitor: '监护仪', journal: '暖纸手账', band: '旧版手环' };
+  var DEFAULT = 'poster';
+  var current = DEFAULT;
+  var theme = 'light';
+  var patched = false;
+
+  /* 页面 js 写死的旧序列色 → 皮肤变量 */
+  var LEGACY = {
+    '#2a78d6': '--series-1', '#eb6834': '--series-2', '#1baf7a': '--series-3',
+    '#eda100': '--series-4', '#8f8f8f': '--series-5', '#c98a00': '--series-6',
+    '#6250d6': '--series-7', '#e74c3c': '--series-3', '#5c6bc0': '--series-1'
+  };
+  /* poster 只有墨黑/红/灰，同色序列靠虚线再分一层 */
+  var POSTER_DASH = {
+    '--series-3': [6, 3],
+    '--series-5': [2, 3],
+    '--series-6': [8, 3, 2, 3]
+  };
+
+  function labelText() {
+    return '皮肤 · ' + (SKINS[current] || SKINS[DEFAULT]) + ' · ' + (theme === 'dark' ? '暗色' : '亮色');
+  }
+
+  /* #hdr-theme：页面会反复回写「亮色/暗色」，这里盯着它改回去 */
+  function paintLabel() {
+    try {
+      var el = document.getElementById('hdr-theme');
+      if (!el) return;
+      var want = labelText();
+      if (el.textContent !== want) el.textContent = want;
+      if (!el.__lbSkinWatch && window.MutationObserver) {
+        el.__lbSkinWatch = true;
+        new MutationObserver(function () {
+          try {
+            var w = labelText();
+            if (el.textContent !== w) el.textContent = w;
+          } catch (e) { /* 忽略 */ }
+        }).observe(el, { childList: true, characterData: true, subtree: true });
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+
+  /* canvas：页面 js 直接给 ctx.strokeStyle 赋旧十六进制，这里换成皮肤序列色 */
+  function patchCanvas() {
+    if (patched) return;
+    try {
+      var proto = window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype;
+      if (!proto) return;
+      var d = Object.getOwnPropertyDescriptor(proto, 'strokeStyle');
+      if (!d || typeof d.set !== 'function' || typeof d.get !== 'function') return;
+      var origSet = d.set;
+      Object.defineProperty(proto, 'strokeStyle', {
+        configurable: true,
+        enumerable: d.enumerable,
+        get: d.get,
+        set: function (v) {
+          var out = v;
+          try {
+            var name = LEGACY[String(v).trim().toLowerCase()];
+            if (name) {
+              var host = this.canvas || document.documentElement;
+              var css = (getComputedStyle(host).getPropertyValue(name) || '').trim();
+              if (css && css.indexOf('var(') !== 0) out = css;
+              var dash = (current === 'poster') ? POSTER_DASH[name] : null;
+              if (this.setLineDash) this.setLineDash(dash || []);
+            } else if (this.setLineDash && this.__lbDashed) {
+              this.setLineDash([]);
+            }
+            this.__lbDashed = !!name;
+          } catch (e) { out = v; }
+          origSet.call(this, out);
+        }
+      });
+      patched = true;
+    } catch (e) { /* 忽略：打不上补丁就保持原配色 */ }
+  }
+
+  /* 宿主明暗：优先认 <html> 上的 .dark（宿主 applyContext 一定会加），
+     其次认 context.theme，最后认我们自己上次挂的 data-theme。 */
+  function detectTheme(ctx) {
+    try {
+      var d = document.documentElement;
+      if (d.classList.contains('dark')) return 'dark';
+      if (ctx && (ctx.theme === 'dark' || ctx.theme === 'light')) return ctx.theme;
+      var attr = d.getAttribute('data-theme');
+      if (attr === 'dark' || attr === 'light') return attr;
+    } catch (e) { /* 忽略 */ }
+    return 'light';
+  }
+
+  function apply(skin, nextTheme) {
+    var next = SKINS[skin] ? skin : DEFAULT;
+    var th = nextTheme === 'dark' ? 'dark' : 'light';
+    var changed = (next !== current) || (th !== theme);
+    current = next;
+    theme = th;
+    try {
+      var nodes = document.querySelectorAll('.lb-root');
+      for (var i = 0; i < nodes.length; i++) {
+        nodes[i].setAttribute('data-skin', current);
+        nodes[i].setAttribute('data-theme', theme);
+      }
+      /* html/body 的底色也归皮肤管（宿主暗色不能从 1440 宽以外露边） */
+      document.documentElement.setAttribute('data-skin', current);
+      document.documentElement.setAttribute('data-theme', theme);
+    } catch (e) { /* 忽略 */ }
+    patchCanvas();
+    paintLabel();
+    return changed;
+  }
+
+  /* 让页面重画一次：页面监听 maibot:context 后会重拉曲线 / 重画 canvas */
+  function redraw() {
+    try {
+      var detail = { theme: theme, skin: current, __lbSynthetic: true };
+      var ev;
+      if (typeof window.CustomEvent === 'function') {
+        ev = new CustomEvent('maibot:context', { detail: detail });
+      } else if (document.createEvent) {
+        ev = document.createEvent('CustomEvent');
+        ev.initCustomEvent('maibot:context', false, false, detail);
+      }
+      if (ev) window.dispatchEvent(ev);
+    } catch (e) { /* 忽略 */ }
+  }
+
+  function boot() {
+    apply(DEFAULT, detectTheme(window.maibot && window.maibot.context));  /* 先落默认，首屏不闪 */
+    try {
+      var api = window.maibot;
+      if (!api || typeof api.query !== 'function') return;
+      var settle = function (res) {
+        var style = '';
+        try { style = (res && typeof res === 'object') ? String(res.style || '') : ''; } catch (e) { style = ''; }
+        if (apply(style, detectTheme(null))) redraw();
+      };
+      var p = api.query('ui', {});
+      if (!p || typeof p.then !== 'function') { apply(DEFAULT, detectTheme(null)); return; }
+      p.then(settle, function () { apply(DEFAULT, detectTheme(null)); });
+      /* ready 里带着宿主当前的 context（theme 在里面），晚于 query 到也没关系 */
+      if (api.ready && typeof api.ready.then === 'function') {
+        api.ready.then(function (ctx) {
+          if (apply(current, detectTheme(ctx))) redraw();
+        }, function () { /* 忽略 */ });
+      }
+    } catch (e) { apply(DEFAULT, detectTheme(null)); }
+  }
+
+  /* 宿主每次推上下文（切主题等）都把 #hdr-theme 写回「亮色/暗色」，这里再顶回去 */
+  try {
+    window.addEventListener('maibot:context', function (ev) {
+      var ctx = ev && ev.detail ? ev.detail : null;
+      if (ctx && ctx.__lbSynthetic) return;            /* 自己派的重绘，别自激 */
+      try {
+        if (apply(current, detectTheme(ctx))) redraw();
+        else paintLabel();
+      } catch (e) { /* 忽略 */ }
+    });
+  } catch (e) { /* 忽略 */ }
+
+  if (document.querySelector('.lb-root')) boot();
+  else if (document.addEventListener) document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>

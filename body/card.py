@@ -10,6 +10,10 @@
 2026-11-29：从「竖排信息流」改成参考手环 App 的仪表盘版式 ——
 左上是 6 个体征格子（图标 + 大数字 + 状态词），右侧是大钟 / 天气 / 日期，
 下面依次是体感条、消化与睡眠、健康分，月经周期启用时再追加一段。
+
+2026-12-12：新增三种可选风格（poster / monitor / journal），
+由配置 [ui] style 决定；本文件里的原版式保留为 band，一字未改。
+三种新风格各有固定配色（忽略 theme），compact 时整张卡片用 CSS zoom 缩小。
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ import html as _html
 from string import Template
 
 from .translate import FEELING_LEVELS, eat_phase
+from .card_common import STYLES
 
 # 两种尺寸：宽、高（px，CSS 像素；实际出图由 device_scale_factor 放大）
 SIZES = {
@@ -26,6 +31,22 @@ SIZES = {
 }
 
 THEMES = ("dark", "light")
+
+# 可选风格（单一来源在 card_common.STYLES）。非法值一律按 poster。
+
+# 三种新风格的卡片宽度：large 固定 900，compact 靠 CSS zoom 缩到 780。
+_NEW_WIDTH = {"large": 900, "compact": 780}
+
+# 三种新风格的卡片高度上限（CSS 像素，按 large 量；compact 按 780/900 折算）。
+# 数值来自 temp/probes/measure-card.py 的实测：最坏情况（住院横幅 + 超长一餐 +
+# 周期启用）实测 poster 1658 / monitor 1298 / journal 1242，这里再留约 8% 余量。
+# 宿主用 (宽+40, 高+40) 设视口，视口比卡片矮会被裁，所以宁可多留。
+_NEW_HEIGHT = {
+    "poster": {"large": 1800, "compact": 1570},
+    "monitor": {"large": 1420, "compact": 1240},
+    "journal": {"large": 1360, "compact": 1190},
+}
+
 
 _PALETTE = {
     "dark": {
@@ -228,11 +249,13 @@ def _panel(title: str, inner: str, extra_cls: str = "") -> str:
     )
 
 
-def build_html(s, cycle_enabled: bool = False, theme: str = "dark",
-               size: str = "large", day_no: float = 1.0,
-               date_text: str = "", weekday_text: str = "",
-               show_weather: bool = True) -> str:
-    """把 BodyState 画成一张 PNG 卡片对应的 HTML。
+def _build_band_html(s, cycle_enabled: bool = False, theme: str = "dark",
+                     size: str = "large", day_no: float = 1.0,
+                     date_text: str = "", weekday_text: str = "",
+                     show_weather: bool = True) -> str:
+    """【band 风格】把 BodyState 画成一张 PNG 卡片对应的 HTML。
+
+    这是 2026-11-29 起一直在用的原版式，style=band 时原样输出，不做任何改写。
 
     theme: dark / light（其它值按 dark）
     size: large / compact（其它值按 large）
@@ -559,3 +582,66 @@ def build_html(s, cycle_enabled: bool = False, theme: str = "dark",
   <div class="foot"><span>生理状态为仿真数据，不构成医学建议</span><span>lifebody</span></div>
 </div>
 </body></html>"""
+
+
+# ---------------------------------------------------------------------------
+# 风格分发（2026-12-12 新增）
+# ---------------------------------------------------------------------------
+
+def _norm_style(style) -> str:
+    """非法 style 一律按 poster。"""
+
+    text = str(style or "").strip().lower()
+    return text if text in STYLES else "poster"
+
+
+def _norm_size(size) -> str:
+    text = str(size or "").strip().lower()
+    return text if text in SIZES else "large"
+
+
+def build_html(s, cycle_enabled: bool = False, theme: str = "dark",
+               size: str = "large", day_no: float = 1.0,
+               date_text: str = "", weekday_text: str = "",
+               show_weather: bool = True, style: str = "poster") -> str:
+    """把 BodyState 画成一张 PNG 卡片对应的 HTML。
+
+    style: poster / monitor / journal / band（其它值按 poster）。
+           band 是本文件里的原版式，theme 与 size 的行为一字未改；
+           另外三种各有固定配色，忽略 theme，compact 时整张卡片用 CSS zoom 缩小。
+    theme: 只对 band 生效（dark / light，其它值按 dark）
+    size:  large / compact（其它值按 large）
+    cycle_enabled: False 时不输出月经区块 —— 该功能默认关闭，界面上不该出现。
+    """
+
+    style = _norm_style(style)
+    if style == "band":
+        return _build_band_html(s, cycle_enabled=cycle_enabled, theme=theme, size=size,
+                                day_no=day_no, date_text=date_text,
+                                weekday_text=weekday_text, show_weather=show_weather)
+
+    size = _norm_size(size)
+    if style == "monitor":
+        from .card_monitor import build_html as _build
+    elif style == "journal":
+        from .card_journal import build_html as _build
+    else:
+        from .card_poster import build_html as _build
+    return _build(s, cycle_enabled=cycle_enabled, size=size, day_no=day_no,
+                  date_text=date_text, weekday_text=weekday_text,
+                  show_weather=show_weather)
+
+
+def viewport_for(style, size) -> tuple[int, int]:
+    """返回卡片自身的 (宽, 高) CSS 像素 —— 不含调用方要加的 40px 边距。
+
+    band 沿用 SIZES（与改动前宿主的行为完全一致）；
+    三种新风格 large 固定 900 宽，compact 靠 CSS zoom 缩到 780。
+    高度按实测出图高度留了余量，宁可多留，也不要让宿主视口比卡片矮。
+    """
+
+    style = _norm_style(style)
+    size = _norm_size(size)
+    if style == "band":
+        return SIZES[size]
+    return (_NEW_WIDTH[size], _NEW_HEIGHT[style][size])

@@ -64,6 +64,62 @@ WEAVE_ACTIVITY = {
     "travel": 0.45,
 }
 
+# ---- 学生插件（shuangziG.mai-student）适配（2026-12-12）----
+# 第三个「日程来源」，与麦生活/麦织并列。它与另外两个的差别要先说清楚：
+#   1. 麦生活有 get_life_state + get_current_scene，麦织只有 get_life_status，
+#      学生插件 v0.1.0 **没有对外只读接口**。所以本文件是按下面 _pull_student
+#      写定的契约实现的：对方实现 get_life_state 就接得上，没实现时 pull()
+#      返回空 —— 与「麦生活不在线」走完全同一条降级路径，绝不会把睡眠/活动
+#      突然归零。这是有意为之：宁可显示「没接上」，也不假装接上了。
+#   2. 它的时段 kind 是 core/clock.py 的 KIND_*（class/break/meal/rest/study/
+#      sleep/free），另有 commute/exercise 这类**来源标签**，会被它自己归并进
+#      上面七个 kind，所以这张表只列七个，不列永远命中不到的来源标签。
+STUDENT_PLUGIN_ID = "shuangziG.mai-student"
+
+STUDENT_ACTIVITY = {
+    "sleep": 0.0,
+    "rest": 0.05,
+    "break": 0.08,
+    "free": 0.10,
+    "meal": 0.10,
+    "class": 0.20,
+    "study": 0.25,
+}
+
+# 运动词 -> 程式（cardio / strength / yoga）。detect_exercise() 回答「跑不跑、
+# 跑多猛」，这张表回答「跑的是哪一种」，因为间歇结构与 DOMS 强度都按程式分。
+# 顺序有意义：先认力量与瑜伽，剩下的才按有氧算（「拉伸」不该被算成跑步）。
+# 室内外的「对方声明」保鲜期（秒）。学生插件按课表知道她是在教室、操场还是宿舍，
+# 比我们从地点关键词猜准；但它随时可能掉线，所以声明带保鲜期 ——
+# 超过这个时长没有新声明，就当对方没说过，退回关键词猜（而不是永远停在最后一次的值）。
+INDOOR_TTL = 1800.0
+
+EXERCISE_STYLE_WORDS = (
+    ("strength", ("力量", "练腿", "撸铁", "举铁", "深蹲", "卧推", "俯卧撑", "仰卧起坐",
+                  "引体", "硬拉", "器械", "核心训练")),
+    ("yoga", ("瑜伽", "拉伸", "普拉提", "冥想", "八段锦", "yoga", "stretch")),
+    ("cardio", ("跑步", "慢跑", "晨跑", "夜跑", "长跑", "跳绳", "hiit", "游泳", "骑车",
+                "单车", "骑行", "打球", "篮球", "羽毛球", "乒乓", "排球", "足球",
+                "网球", "爬山", "徒步", "散步", "快走", "跳操", "有氧", "跑")),
+)
+
+
+def style_for_exercise(text: str) -> str:
+    """从运动名/摘要认出程式。返回 cardio / strength / yoga，认不出返回空串。
+
+    给 log_exercise 与日程运动共用：前者是外部直接点名，后者是从摘要里认。
+    """
+
+    t = str(text or "").strip().lower()
+    if not t:
+        return ""
+    for style, words in EXERCISE_STYLE_WORDS:
+        for w in words:
+            if w in t:
+                return style
+    return ""
+
+
 # 日程摘要里的餐段关键词。麦生活的 summary 是自由文本（"洗漱并吃早餐"/
 # "准备午饭"/"准备晚饭"），必须按关键词认出是哪一顿。
 # 旧实现直接用身体钟点反推，结果凌晨 00:06 端出一份午饭套餐。
@@ -88,6 +144,8 @@ class LifeLink:
         self._auto_provider = ""
         self._auto_plugin = ""
         self._auto_checked = 0.0
+        # 最近一个「应答了但没内容」的候选（诊断用，例如 "life:maibot-community.mai-life"）
+        self._hollow = ""
         self._fail_count = 0
         self._last_error = ""
         self._last_ok = 0.0
@@ -95,6 +153,10 @@ class LifeLink:
         self._weather_cache: dict = {}
         self._last_indoor = True
         self._location_hint = ""
+        # 对方（日程插件 / 学生插件）明确声明的室内外：None = 没说过。
+        # 与 _last_indoor 分开：那个是"上次猜到的"，这个是"别人告诉我的"。
+        self._declared_indoor: bool | None = None
+        self._declared_indoor_at = 0.0
 
     # ------------------------------------------------------------------
     @property
@@ -102,15 +164,17 @@ class LifeLink:
         return bool(self._cfg.enabled)
 
     def _provider_mode(self) -> str:
-        """配置里写的模式：auto / life / weave（v1.3.2）。"""
+        """配置里写的模式：auto / life / weave / student（v1.5.0 增加 student）。"""
 
         p = str(getattr(self._cfg, "provider", "auto") or "auto").strip().lower()
         if p in ("auto", "自动", "any", "detect", "自动识别"):
             return "auto"
+        if p.startswith("student") or p in ("学生", "mai-student", "maistudent", "麦麦学生"):
+            return "student"
         return "weave" if (p.startswith("weave") or p in ("麦织", "maiweave")) else "life"
 
     def _provider(self) -> str:
-        """实际生效的联动对象：life（麦生活）/ weave（麦织）。
+        """实际生效的联动对象：life（麦生活）/ weave（麦织）/ student（学生插件）。
 
         auto 模式返回探测结果；尚未探测出结果时按麦生活预期，让原有分支照常运行。
         注意这里恒不返回 "auto" —— 调用方都是按 life/weave 分派的。
@@ -121,14 +185,42 @@ class LifeLink:
             return mode
         return self._auto_provider or "life"
 
-    async def _probe(self, plugin_id: str, api_name: str) -> bool:
-        """试调一次只看通不通。刻意不走 _call：探测失败不该污染失败计数。"""
+    # 判定「对方到底有没有内容」的字段。三个日程插件都至少会给其中一项：
+    # 睡了没、在干什么、下一步是什么。全空说明对方**装了但生活引擎没开** ——
+    # 这种回答只能算「应答了」，不能算「接通了」（2026-12-12 实测踩到：
+    # 麦生活应答了但 sleep_phase 为空、current 为空，auto 因此一直「连上」它，
+    # 学生插件永远轮不到，作息与三餐全都不动）。
+    PROBE_FIELDS = ("sleep_phase", "sleeping", "effective_sleeping", "quiet",
+                    "current", "kind", "slot_kind", "next_plan")
+
+    @classmethod
+    def _substantive(cls, payload: Any) -> bool:
+        """对方这次回答里有没有真内容。空壳返回 False。"""
+
+        if not isinstance(payload, dict) or not payload:
+            return False
+        for key in cls.PROBE_FIELDS:
+            value = payload.get(key)
+            if isinstance(value, dict):
+                if value:
+                    return True
+            elif isinstance(value, bool):
+                # False 也是有意义的信息（"我没在睡"），不能当成空
+                return True
+            elif value not in (None, ""):
+                return True
+        return False
+
+    async def _probe(self, plugin_id: str, api_name: str) -> Any:
+        """试调一次并返回原始载荷；调不通返回 None。
+
+        刻意不走 _call：探测失败不该污染失败计数。
+        """
 
         try:
-            result = await self._ctx.api.call(f"{plugin_id}.{api_name}")
-            return result is not None
+            return await self._ctx.api.call(f"{plugin_id}.{api_name}")
         except Exception:  # noqa: BLE001 - 插件没装就是常态，不是错误
-            return False
+            return None
 
     async def ensure_provider(self) -> None:
         """auto 模式：探测出到底该找哪个日程插件（结果缓存）。"""
@@ -140,19 +232,35 @@ class LifeLink:
         if self._auto_checked and (now - self._auto_checked) < 300.0:
             return
         self._auto_checked = now
+        # 顺序即优先级：都装了就先麦生活、再麦织、最后学生插件。
+        # 学生插件这项现在必然探测失败（它没有公开接口），放这里是为了
+        # 「它哪天实现了就自动接上」，而不是留一个要改代码的坑。
         for provider, plugin_id, api_name in (
             ("life", LIFE_PLUGIN_ID, "get_life_state"),
             ("weave", WEAVE_PLUGIN_ID, "get_life_status"),
+            ("student", STUDENT_PLUGIN_ID, "get_life_state"),
         ):
-            if await self._probe(plugin_id, api_name):
-                self._auto_provider = provider
-                self._auto_plugin = plugin_id
-                return
+            payload = await self._probe(plugin_id, api_name)
+            if payload is None:
+                continue
+            if not self._substantive(payload):
+                # 应答了但没内容（对方装了却没开生活引擎）：记下来、继续往下试，
+                # 不能因为它「活着」就把它当日程来源。
+                self._hollow = f"{provider}:{plugin_id}"
+                continue
+            self._auto_provider = provider
+            self._auto_plugin = plugin_id
+            # 注意：_hollow 不清空 —— 它是「曾经被跳过的空壳候选」，
+            # 排查时正需要知道「为什么没走麦生活」。连上之后仍然留着更有用。
+            return
 
     def _plugin_id(self) -> str:
         # auto 已探明时优先用手探到的 ID（可能不是默认 ID）
         if self._provider_mode() == "auto" and self._auto_plugin:
             return self._auto_plugin
+        if self._provider() == "student":
+            # 学生插件的 ID 是固定的，没有「填错就打到别人身上」的问题
+            return STUDENT_PLUGIN_ID
         if self._provider() == "weave":
             explicit = str(getattr(self._cfg, "host_plugin_id", "") or "")
             # 填的还是麦生活的默认 ID 就等于没填：切到麦织后不该再往麦生活打。
@@ -194,6 +302,8 @@ class LifeLink:
 
         if self._provider() == "weave":
             return await self._pull_weave(now)
+        if self._provider() == "student":
+            return await self._pull_student(now)
 
         state = await self._call("get_life_state")
         if not isinstance(state, dict) or not state:
@@ -315,6 +425,110 @@ class LifeLink:
         return norm
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _read_indoor(state: dict, current: dict) -> bool | None:
+        """从对方快照里读「室内 / 室外」。读不出来返回 None（＝不知道），绝不猜。
+
+        认这几种写法（都在顶层，除最后一条在 current 里）：
+          indoor / env_indoor / is_indoor       True = 在室内
+          outdoor / is_outdoor                  True = 在室外（取反）
+          current.indoor                        True = 在室内
+
+        只认真正的布尔：字符串 "indoor"、"1" 这类一律不认 ——
+        那是对方字段没定型前的半成品，猜错了比不知道更糟。
+        """
+
+        if not isinstance(state, dict):
+            return None
+        for key in ("indoor", "env_indoor", "is_indoor"):
+            value = state.get(key)
+            if isinstance(value, bool):
+                return value
+        if isinstance(current, dict):
+            value = current.get("indoor")
+            if isinstance(value, bool):
+                return value
+        for key in ("outdoor", "is_outdoor"):
+            value = state.get(key)
+            if isinstance(value, bool):
+                return not value
+        return None
+
+    async def _pull_student(self, now: float) -> dict[str, Any]:
+        """拉一次学生插件状态，规范化成与麦生活同一套字段。
+
+        契约见 docs/只读状态API.md「外部日程插件联动的字段契约」。对方没实现
+        get_life_state 时 _call 返回 None，这里就返回空 dict —— 调用方
+        （plugin._link_cycle）会把它当成「没有信息」，保持上次注入值、
+        两个周期后回落中性，与麦生活掉线完全同一套降级，不做特例。
+
+        映射原则与麦织分支一致：拿得到就映射，拿不到留中性（0 / 空串），
+        绝不替对方宣布「她醒着」或「她在活动」。
+        """
+
+        state = await self._call("get_life_state")
+        if not isinstance(state, dict) or not state:
+            return {}
+        # 「没就绪 / 生活引擎关闭」比字段缺失更可信，先看这两个：
+        if state.get("ready") is False or state.get("enabled") is False:
+            return {}
+
+        current = state.get("current") or {}
+        if not isinstance(current, dict):
+            current = {}
+        kind = str(current.get("kind") or state.get("slot_kind") or "")
+        summary = str(current.get("summary") or current.get("title") or "")
+
+        # 睡眠：优先用 sleep_phase（与麦生活同名字段，直接复用同一张映射表），
+        # 没有就退回它自己的时段 kind == sleep。
+        phase = str(state.get("sleep_phase") or "")
+        sleep = SLEEP_DEPTH.get(phase, -1.0)
+        if sleep < 0.0 and kind == "sleep":
+            phase, sleep = "light_sleep", 0.65
+
+        activity = STUDENT_ACTIVITY.get(kind, 0.0) if kind else 0.0
+
+        nxt = state.get("next_plan")
+        next_plan = None
+        if isinstance(nxt, dict):
+            next_plan = {k: nxt.get(k) for k in
+                         ("kind", "summary", "title", "start", "end", "location")}
+
+        # 室内外：对方给了就记下来（带保鲜期），没给就留 None ——
+        # 不猜、也不沿用上一次的猜值冒充「对方说的」。
+        indoor = self._read_indoor(state, current)
+        if indoor is not None:
+            self._declared_indoor = indoor
+            self._declared_indoor_at = now
+
+        norm = {
+            "sleep": sleep,
+            "activity": activity,
+            "phase": phase,
+            "kind": kind,
+            "summary": summary,
+            "location": str(current.get("location") or state.get("location") or ""),
+            "next_plan": next_plan,
+            "sleep_until": str(state.get("sleep_until") or ""),
+            # 对方给的精力/饥饿/心情只作参考，**不写进身体**：
+            # 精力由 ATP 派生、饥饿由胃内容物与血糖派生，直传会让两套
+            # 模型互相覆盖（与麦织分支同一条理由，见 _pull_weave 的注释）。
+            "mood_ref": state.get("mood"),
+            "energy_ref": state.get("energy"),
+            # None = 对方没说，调用方保持原判（不要当成"室内"）
+            "indoor": indoor,
+            "behavior": None,
+            "energy": 0.0,
+            "hunger": 0.0,
+            "mood": 0.0,
+            "activity_text": summary,
+            "ts": now,
+            "provider": "student",
+        }
+        self._cache = norm
+        return norm
+
+    # ------------------------------------------------------------------
     def meal_slot_for(self, kind: str, hour: float, summary: str = "") -> str:
         """把日程的 meal 时段映射成餐段名。
 
@@ -357,6 +571,8 @@ class LifeLink:
 
         if self._provider() == "weave":
             return await self._meal_trigger_weave(hour)
+        if self._provider() == "student":
+            return await self._meal_trigger_student(hour)
 
         scene = await self._call("get_current_scene")
         current = (scene or {}).get("current") or {}
@@ -410,6 +626,21 @@ class LifeLink:
         拿不到时返回空 dict，调用方按"没有场景信息"降级。
         """
 
+        if self._provider() == "student":
+            # 学生插件没有 get_current_scene：复用同一份 get_life_state，
+            # 免得同一件事在两个方法里各解释一次字段（麦织那边当初就是这么分叉的）。
+            state = await self._call("get_life_state")
+            if not isinstance(state, dict) or not state:
+                return {}
+            cur = state.get("current") or {}
+            if not isinstance(cur, dict) or not cur:
+                return {}
+            return {"current": {
+                "kind": str(cur.get("kind") or ""),
+                "summary": str(cur.get("summary") or cur.get("title") or ""),
+                "location": str(cur.get("location") or state.get("location") or ""),
+            }}
+
         if self._provider() != "weave":
             # 麦生活：原样调用，行为与改动前完全一致
             return await self._call("get_current_scene") or {}
@@ -460,6 +691,43 @@ class LifeLink:
         return slot, key, summary, items
 
     # ------------------------------------------------------------------
+    async def _meal_trigger_student(self, hour: float) -> tuple[str, str, str, list]:
+        """学生插件版的三餐触发：结构对齐 meal_trigger，去重键带日期。
+
+        学生插件的时段表按天重复（每天的 12:10 午餐摘要一字不差），
+        键里不带日期第二天这一顿就会被当成「同一顿」跳过 —— 麦生活当初
+        正是踩了这个坑，这里一开始就把日期带上。
+        """
+
+        state = await self._call("get_life_state")
+        if not isinstance(state, dict) or not state:
+            return "", "", "", []
+        current = state.get("current") or {}
+        if not isinstance(current, dict):
+            return "", "", "", []
+        if str(current.get("kind") or "") != "meal":
+            return "", "", "", []
+
+        summary = str(current.get("summary") or current.get("title") or "")
+        day = str(state.get("date") or state.get("day") or "").strip()
+        if not day:
+            day = time.strftime("%Y-%m-%d")
+        start = current.get("start") or current.get("start_minute") or ""
+        end = current.get("end") or current.get("end_minute") or ""
+        key = f"student|{day}|{start}-{end}|{summary}"
+        if key == self._last_meal_key:
+            return "", "", "", []
+        self._last_meal_key = key
+
+        slot = self.meal_slot_for("meal", hour, summary)
+        items: list = []
+        try:
+            items = food.parse_menu(summary, limit=6)
+        except Exception:  # noqa: BLE001 - 解析失败就交给引擎按餐段配
+            items = []
+        return slot, key, summary, items
+
+    # ------------------------------------------------------------------
     # ------------------------------------------------------------------
     # 室外天气（2026-11-14 新增）
     # ------------------------------------------------------------------
@@ -497,8 +765,27 @@ class LifeLink:
         "天台", "阳台", "门口", "小区", "校园", "步行", "跑步",
     )
 
+    def declared_indoor(self) -> bool | None:
+        """对方声明的室内外；没有声明或已过保鲜期时返回 None。"""
+
+        if self._declared_indoor is None:
+            return None
+        if (time.time() - float(self._declared_indoor_at or 0.0)) > INDOOR_TTL:
+            return None
+        return bool(self._declared_indoor)
+
     def guess_indoor(self, location: str = "") -> bool:
-        """按当前场景的地点猜室内外。猜不出就沿用上次（默认室内）。"""
+        """室内外判断：对方声明优先，其次按地点关键词猜，最后沿用上次。
+
+        顺序是有意的：学生插件按课表知道她此刻在操场还是教室，
+        比我们从「操场」「教室」这些词里认准；但对方掉线后不能一直用旧值，
+        所以只有保鲜期内的声明才算数（见 INDOOR_TTL）。
+        """
+
+        declared = self.declared_indoor()
+        if declared is not None:
+            self._last_indoor = declared
+            return declared
 
         loc = str(location or self._location_hint or "")
         if not loc:
@@ -587,7 +874,10 @@ class LifeLink:
         # 2026-11-22：麦织没有 get_environment_snapshot，但 get_life_status 里
         # 的 queried_at 就是"它那边的现在"（带时区）。两条路取同一个值即可，
         # 之前"麦织下无法对齐钟点"的判断是错的。
-        if self._provider() == "weave":
+        if self._provider() == "student":
+            st = await self._call("get_life_state")
+            iso = str((st or {}).get("queried_at") or "")
+        elif self._provider() == "weave":
             st = await self._call("get_life_status")
             iso = str((st or {}).get("queried_at") or "")
         else:
@@ -641,6 +931,8 @@ class LifeLink:
             "provider_mode": self._provider_mode(),
             "provider_auto": self._provider_mode() == "auto",
             "provider_resolved": bool(self._auto_provider) if self._provider_mode() == "auto" else True,
+            # 被跳过的空壳候选（应答了但没内容），排查时一眼看出为什么没连上学生插件
+            "provider_hollow": self._hollow,
             "plugin_id": self._plugin_id(),
             "sync_activity": bool(getattr(self._cfg, "sync_activity", False)),
             "sync_meal": bool(getattr(self._cfg, "sync_meal", False)),
@@ -662,4 +954,9 @@ class LifeLink:
             "mood_ref": self._cache.get("mood_ref"),
             "energy_ref": self._cache.get("energy_ref"),
             "behavior": self._cache.get("behavior"),
+            # v1.5.0：对方声明的室内外（过期即 None）。面板据此区分
+            # 「日程说她在操场」与「我们按地点猜的」。
+            "indoor": self.declared_indoor(),
+            # declared = 对方说的（保鲜期内）；guessed = 我们按地点猜的
+            "indoor_source": ("declared" if self.declared_indoor() is not None else "guessed"),
         }

@@ -16,6 +16,10 @@
       "entry": "webui/now.html",
       "layout": "document",
       "queries": {
+        "ui": {
+          "api": "webui_ui",
+          "version": "1"
+        },
         "now": {
           "api": "webui_now",
           "version": "1"
@@ -80,6 +84,10 @@
       "entry": "webui/timeline.html",
       "layout": "document",
       "queries": {
+        "ui": {
+          "api": "webui_ui",
+          "version": "1"
+        },
         "history": {
           "api": "webui_history",
           "version": "1",
@@ -125,6 +133,10 @@
       "entry": "webui/organs.html",
       "layout": "document",
       "queries": {
+        "ui": {
+          "api": "webui_ui",
+          "version": "1"
+        },
         "organs": {
           "api": "webui_organs",
           "version": "1"
@@ -157,6 +169,10 @@
       "entry": "webui/vitals.html",
       "layout": "document",
       "queries": {
+        "ui": {
+          "api": "webui_ui",
+          "version": "1"
+        },
         "blood": {
           "api": "webui_blood",
           "version": "1"

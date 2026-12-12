@@ -138,6 +138,27 @@ def _pick(table, value):
     return table[-1][1]
 
 
+# 心境底色（mood_tone，−60~+40）的展示词。上面两张表都是 0~100 正向分档，
+# 这张是唯一一张**双向**的（0 附近 = 中性），所以单独放、单独一个函数，
+# 不混进 FEELING_LEVELS：混进去会让所有「值高 = 更糟」的调用方踩到负值分档。
+TONE_LEVELS = [
+    (-45, "很低落"), (-30, "情绪低迷"), (-15, "有点低落"),
+    (5, "情绪平稳"), (15, "还行"), (30, "心情不错"), (41, "心情很好"),
+]
+
+
+def tone_word(tone: float) -> str:
+    """心境底色的中文分档词。取 NaN 或非数字时返回空串，不编造。"""
+
+    try:
+        v = float(tone)
+    except (TypeError, ValueError):
+        return ""
+    if v != v:  # NaN：比较恒为 False，不能进 _pick（会一路落到最后一档）
+        return ""
+    return _pick(TONE_LEVELS, v)
+
+
 def eat_phase(gastric_ml: float) -> str:
     """按胃内容物体积给一个口语化的饱腹感。"""
     if gastric_ml > 700.0:
