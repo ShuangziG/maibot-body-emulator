@@ -2,6 +2,6 @@
   "plugin_id": "maibot-body-emulator",
   "version": "1.5.0",
   "tag": "v1.5.0",
-  "commit": "",
+  "commit": "4584ad33b2c6ad703df62bcc2614e0e6228d34b9",
   "repository_url": "https://github.com/ShuangziG/maibot-body-emulator"
 }
