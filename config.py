@@ -1,6 +1,56 @@
 """麦麦身体插件的配置模型。"""
 
+from typing import Literal
+
+from pydantic import field_validator
 from maibot_sdk import Field, PluginConfigBase
+
+
+# ---- 界面风格的中文枚举 ↔ 内部 token -------------------------------------
+# 配置值用中文（下拉框直接显示中文）；存档/代码内部一律用英文 token，
+# 边界处经 *_token() 翻译。旧版英文值由 *_normalize() 归一化，不会丢。
+
+_STYLE_LEGACY = {"poster": "大字报", "monitor": "监护仪", "journal": "暖纸手账", "band": "旧版手环"}
+_THEME_LEGACY = {"dark": "深色", "light": "浅色"}
+_SIZE_LEGACY = {"large": "标准", "compact": "紧凑"}
+
+
+def style_normalize(value: object) -> str:
+    """配置读入前的归一化：旧英文值翻成中文，不认识的回落默认。"""
+    text = str(value or "").strip()
+    if text in _STYLE_LEGACY:
+        return _STYLE_LEGACY[text]
+    return text if text in _STYLE_LEGACY.values() else "大字报"
+
+
+def theme_normalize(value: object) -> str:
+    text = str(value or "").strip()
+    if text in _THEME_LEGACY:
+        return _THEME_LEGACY[text]
+    return text if text in _THEME_LEGACY.values() else "深色"
+
+
+def size_normalize(value: object) -> str:
+    text = str(value or "").strip()
+    if text in _SIZE_LEGACY:
+        return _SIZE_LEGACY[text]
+    return text if text in _SIZE_LEGACY.values() else "标准"
+
+
+def style_token(value: object) -> str:
+    """中文风格名 → 内部 token（poster / monitor / journal / band），非法值按 poster。"""
+    token = {v: k for k, v in _STYLE_LEGACY.items()}.get(str(value or "").strip())
+    return token or "poster"
+
+
+def theme_token(value: object) -> str:
+    """中文配色名 → 内部 token（dark / light），非法值按 dark。"""
+    return {"深色": "dark", "浅色": "light"}.get(str(value or "").strip(), "dark")
+
+
+def size_token(value: object) -> str:
+    """中文尺寸名 → 内部 token（large / compact），非法值按 large。"""
+    return {"标准": "large", "紧凑": "compact"}.get(str(value or "").strip(), "large")
 
 
 class PluginSectionConfig(PluginConfigBase):
@@ -16,7 +66,7 @@ class PluginSectionConfig(PluginConfigBase):
         json_schema_extra={"label": "启用插件", "order": 1},
     )
     config_version: str = Field(
-        default="1.4.0",
+        default="1.5.0",
         description="配置版本，请勿手动修改",
         json_schema_extra={"label": "配置版本", "disabled": True, "order": 0},
     )
@@ -326,7 +376,7 @@ class RescueConfig(PluginConfigBase):
 
 
 class LinkConfig(PluginConfigBase):
-    """与日程插件（麦生活 / 麦织）联动。关闭时本插件独立运行。
+    """与日程插件（麦生活 / 麦织 / 新日程插件）联动。关闭时本插件独立运行。
 
     联动对象默认由 auto 自动识别，不必手填 life / weave；启用联动后需要重启一次
     MaiBot 本体才会真正开始拉取。
@@ -339,7 +389,7 @@ class LinkConfig(PluginConfigBase):
     enabled: bool = Field(
         default=False,
         description=(
-            "总开关：开启后才与日程插件（麦生活 / 麦织）联动。关闭时两边互不影响，"
+            "总开关：开启后才与日程插件（麦生活 / 麦织 / 新日程插件）联动。关闭时两边互不影响，"
             "身体按自己的时钟独立运行。默认关闭，避免在没装日程插件时白跑联动逻辑"
         ),
         json_schema_extra={"label": "启用联动", "group": "连接", "order": 2},
@@ -351,7 +401,10 @@ class LinkConfig(PluginConfigBase):
             "auto（默认）：自动识别——启动后依次探测麦生活与麦织，谁在响应就连谁，"
             "不必再操心装的是哪一个；两个都装时优先麦生活；一个都没探测到时每 5 分钟重试，"
             "所以日程插件晚于身体插件启动也能自动接上。\n"
-            "life：只用麦生活（mai-life）；weave：只用麦织（MaiWeave）。\n"
+            "life：只用麦生活（mai-life）；weave：只用麦织（MaiWeave）；\n"
+            "student：只用新日程插件（尚未发布）。\n"
+            "它还没有对外只读接口，选它时作息拉不到、面板会如实显示\n"
+            "「取不到状态」；它实现 get_life_state 之后无需改动本插件即可接上。\n"
             "手动填 life/weave 时严格按填写值执行，填错不会被静默切换，"
             "「麦麦此刻的身体」顶部状态栏会如实显示「取不到状态」而不是假装连上。"
         ),
@@ -384,7 +437,8 @@ class LinkConfig(PluginConfigBase):
     sync_clock: bool = Field(
         default=False,
         description=(
-            "时钟对齐：以日程插件的环境时间为准，避免两边对「现在几点」判断不一致。仅麦生活支持。"
+            "时钟对齐：以日程插件的环境时间为准，避免两边对「现在几点」判断不一致。"
+            "麦生活与新日程插件支持，麦织不支持（它没有环境快照接口）。"
             "关闭时身体用自己的仿真时钟"
         ),
         json_schema_extra={"label": "时钟对齐", "group": "同步开关", "order": 3},
@@ -764,27 +818,68 @@ class CardConfig(PluginConfigBase):
     __ui_icon__ = "image"
     __ui_order__ = 9
 
-    theme: str = Field(
-        default="dark",
+    theme: Literal["深色", "浅色"] = Field(
+        default="深色",
         description=(
-            "健康手环卡片的配色：dark（默认，深蓝底）或 light（浅色底）。\n"
-            "只认这两个值，填其它按 dark 处理"
+            "旧版健康手环（界面风格选「旧版手环」时）的配色。\n"
+            "大字报 / 监护仪 / 暖纸手账三种风格各有固定配色，不看这个值"
         ),
-        json_schema_extra={"label": "卡片配色（dark / light）", "group": "外观", "order": 0},
+        json_schema_extra={"label": "卡片配色", "group": "外观", "order": 0},
     )
-    size: str = Field(
-        default="large",
+
+    @field_validator("theme", mode="before")
+    @classmethod
+    def _theme_compat(cls, value: object) -> str:
+        return theme_normalize(value)
+
+    size: Literal["标准", "紧凑"] = Field(
+        default="标准",
         description=(
-            "卡片尺寸：large（900×1200，默认，竖版信息铺得开）或 compact（780×980，紧凑）。\n"
-            "只认这两个值，填其它按 large 处理"
+            "卡片尺寸：标准（900 宽）或紧凑（780 宽）。\n"
+            "大字报 / 监护仪 / 暖纸手账三种风格不重排，紧凑时整张按比例缩小"
         ),
-        json_schema_extra={"label": "卡片尺寸（large / compact）", "group": "外观", "order": 1},
+        json_schema_extra={"label": "卡片尺寸", "group": "外观", "order": 1},
     )
+
+    @field_validator("size", mode="before")
+    @classmethod
+    def _size_compat(cls, value: object) -> str:
+        return size_normalize(value)
     show_weather: bool = Field(
         default=True,
         description="健康手环右上角是否显示室外天气、湿度与风速（拿不到时显示「天气未更新」）",
         json_schema_extra={"label": "显示室外天气", "group": "外观", "order": 2},
     )
+
+
+class UIConfig(PluginConfigBase):
+    """界面外观：/body 卡片与网页面板共用同一套风格。"""
+
+    __ui_label__ = "界面外观"
+    __ui_icon__ = "palette"
+    __ui_order__ = 10
+
+    style: Literal["大字报", "监护仪", "暖纸手账", "旧版手环"] = Field(
+        default="大字报",
+        description=(
+            "界面风格，/body 卡片与网页面板共用同一个值：\n"
+            "大字报（默认：纸白墨黑、巨型数字、粗黑线）、"
+            "监护仪（深色底、等宽数字、细线分区）、"
+            "暖纸手账（暖纸底、衬线标题、编号分区）、"
+            "旧版手环（v1.4.1 的旧版式，配色由「卡片配色」决定）。\n"
+            "旧版配置里写的 poster / monitor / journal / band 会自动对应过来"
+        ),
+        json_schema_extra={
+            "label": "界面风格",
+            "group": "外观",
+            "order": 0,
+        },
+    )
+
+    @field_validator("style", mode="before")
+    @classmethod
+    def _style_compat(cls, value: object) -> str:
+        return style_normalize(value)
 
 
 class LifeBodyConfig(PluginConfigBase):
@@ -808,3 +903,4 @@ class LifeBodyConfig(PluginConfigBase):
     nutrition: NutritionConfig = Field(default_factory=NutritionConfig)
     habits: HabitsConfig = Field(default_factory=HabitsConfig)
     card: CardConfig = Field(default_factory=CardConfig)
+    ui: UIConfig = Field(default_factory=UIConfig)

@@ -6,8 +6,10 @@
 
 ## 给其他插件的公开 API
 
-> 生理真值只在这里，表达交给下游插件。下面四个接口都是 `@API(public=True)`，
+> 生理真值只在这里，表达交给下游插件。下面**十个**接口都是 `@API(public=True)`，
 > 别的插件用 `api.call("<插件ID>.drunk_snapshot", ...)` 调用。
+> 16.1~16.7 是给功能性下游（厨房、醉酒）的；16.8~16.11 是 v1.5.0 新增、给日程与情绪类
+> 插件（日程与情绪类）的「体感出口（含睡眠债）+ 三个写入通道（情绪 / 运动 / 室内外）」。
 
 ### 16.1 `drunk_snapshot()` — 只读
 
@@ -161,15 +163,277 @@ adjust_mood(valence=-45, reason="这一句里她在抱怨")          # v1.3.0：
 - 返回值回显 `mood_valence` / `euphoria` / `dysphoria` / `mood_tone` 当前值，便于写入后闭环核对；
 - 传 `label` 或 `reason` 都会回显，便于审计。
 
-### 16.8 契约
+### 16.8 `body_sensation()` — 只读（v1.5.0）
+
+一次拿到「她此刻什么感觉」：八项体感 + 是否生病 + 是否生理期。纯读，不推进仿真、不落盘。
+
+```json
+{
+  "ok": true, "version": 1, "sim_day": 3, "clock": "10:30",
+  "world_t": 187800.0, "wall_t": 1794800000.0,
+  "sleeping": false, "sleep_stage": "awake",
+  "sleep": {"sleeping": false, "stage": "awake", "debt_h": 3.0, "debt_penalty": 12.0,
+            "last_sleep_hours": 6.5, "quality": 71.0, "forced_sleep": false},
+
+  "energy": 62.0, "satiety": 78.0, "hydration": 64.0, "stress": 41.0,
+  "pain": 6.0, "mood": -8.0, "euphoria": 12.0, "dysphoria": 9.0,
+
+  "words": {"energy": "有点乏", "satiety": "不太饿", "hydration": "不渴",
+            "stress": "轻松", "pain": "轻微不适", "mood": "情绪平稳",
+            "euphoria": "心情不错", "dysphoria": "没什么不快"},
+
+  "raw": {"energy": 62.0, "hunger": 22.0, "thirst": 36.0, "stress": 41.0, "pain": 6.0,
+          "mood_tone": -8.0, "mood_valence": 15.0, "depression": 6.0,
+          "euphoria": 12.0, "dysphoria": 9.0, "health": 96.0},
+
+  "ill": {"sick": false, "sickness": 0.0, "infection": 0.0, "infection_type": "",
+          "infection_site": "", "fever_drive": 0.0, "crp": 1.2, "wbc": 6.4,
+          "hospital": false, "critical": false},
+
+  "period": {"on_period": false, "menarche_done": true, "phase": "luteal",
+             "uterus_phase": "secretory", "day": 21.0, "flow": 0.0, "pms": 0.18,
+             "cycle_length": 28.0},
+
+  "text": "现在是上午。有点乏。", "brief": "乏 · 胃里还有东西"
+}
+```
+
+**八项的方向**：全部统一成「值高 = 这一项更强」。
+
+| 字段 | 含义 | 方向 |
+|---|---|---|
+| `energy` | 精力 | 高 = 充沛 |
+| `satiety` | 饱腹 | 高 = 吃饱了（= 100 − `raw.hunger`） |
+| `hydration` | 水分 | 高 = 不缺水（= 100 − `raw.thirst`） |
+| `stress` | 压力 | 高 = 紧绷 |
+| `pain` | 疼痛 | 高 = 疼 |
+| `mood` | 心境 | **−60~+40**，0 附近 = 平常（这是唯一一个带负值的量） |
+| `euphoria` | 欣快 | 高 = 兴奋 |
+| `dysphoria` | 烦躁 | 高 = 烦躁 |
+
+**睡眠**（`sleep` 对象，v1.5.0 补齐）：
+
+| 字段 | 含义 |
+|---|---|
+| `sleeping` / `stage` | 此刻是否睡着 / 分期（`awake` `light` `deep` `rem`） |
+| `debt_h` | **睡眠债（小时）** —— 欠了多少小时的觉，长期熬夜累积、慢慢还 |
+| `debt_penalty` | 这笔债折算成的精力扣分（每小时 ≈ −4，上限 −25）。运动否决与「有效精力」用的就是它，对接方不必自己再算 |
+| `last_sleep_hours` | 最近一次**完整**睡眠的时长（小时），午睡不计 |
+| `quality` | 最近一觉的质量评分 0~100（0 = 还没有可评的整觉） |
+| `forced_sleep` | 是否处于「连续清醒过久、强制入睡」 |
+
+> 为什么要单独给 `debt_h`：顶层只有 `sleeping` 时，外部只能知道「她此刻睡着了没」，
+> 不知道她**睡够没有**。要判断「今天该不该让她早点睡」「她是不是已经连熬三夜」，
+> 必须看睡眠债。它与 `energy` 不是一回事：`energy` 是当下 ATP，
+> 睡眠债是历史欠账，两者会同时很差但成因不同。
+
+- `words` 是同一批数值的中文分档词，可以直接塞进叙述模板；空串表示该维度没有词表。
+- `raw` 保留**原始语义**：`hunger` / `thirst` 是「值越高越糟」。要自己算方向时用它。
+- `mood` 取的是 `mood_tone`（**心境底色**，τ≈4 小时），不是 `mood_valence`
+  （瞬时情绪，约 20 分钟衰减回 0）。两者都在 `raw` 里——
+  「这一句话让她开心」看 `mood_valence`，「她今天心情不错」看 `mood_tone`。
+- **是否生病看 `ill.sick`，别拿 `raw.health` 当判据**：health 是长期综合健康，
+  一场普通感冒期间它照样是 100。`sick` 的判据是三条取或：
+  `infection ≥ 0.05`（感染曲线起来了）、`sickness ≥ 0.25`（生病行为明显）、住院中。
+- **是否生理期看 `period.on_period`**（对应状态里的 `menstruating`）。
+  `phase` 是周期相位（follicular / ovulation / luteal），`uterus_phase` 是子宫相位
+  （proliferative / secretory / menstrual），两套并列、不要当成一个。
+  `flow` 是当前经血量 0~1，`pms` 是经前综合征强度 0~1。
+  `menarche_done=false` 表示这具身体还没初潮，此时 `period` 各项没有意义。
+- `text` / `brief` 是插件自己的两句话（`describe()` 与 `brief()`），已按「只报异常」去噪，
+  可以直接说给用户听，但**别把它当作完整状态**——正常项在里面被省略了。
+
+### 16.9 `apply_emotion(...)` — 写入（v1.5.0，预留通道）
+
+把一段情绪状态写进身体。**按增量生效**，写完照常自然衰减。
+
+```python
+apply_emotion(valence=30, stress_delta=5, label="月考排名下滑", source="calendar-plugin")
+apply_emotion(valence=-45, intensity=1.5, reason="被约谈")     # 力度 1.5 倍
+apply_emotion(emotion={"valence": 20, "arousal": 70})          # 字典通道
+```
+
+| 参数 | 范围 | 作用 |
+|---|---|---|
+| `valence` | −100~+100 | 瞬时情绪效价（正 = 愉悦），**乘以 intensity 后累加**进 `mood_valence` |
+| `intensity` | 0~2（默认 1） | 力度系数，表达「同向但更轻 / 更重」 |
+| `stress_delta` | ±20 | 压力增量，直接加到 `stress` |
+| `depression_delta` | ±20 | 长期心境增量，直接加到 `depression` |
+| `label` / `reason` / `source` | 字符串 | 回显，便于审计是哪个事件写的 |
+| `request_id` | 字符串 | 幂等键：同一条消息重试只生效一次，第二次返回 `duplicate: true` |
+| `emotion` | dict | **预留通道**，见下 |
+
+返回：
+
+```json
+{"ok": true, "version": 1, "request_id": "e-1",
+ "applied": {"valence": 30.0, "stress_delta": 5.0, "depression_delta": 0.0},
+ "state": {"mood_valence": 30.0, "stress": 25.0, "depression": 2.0,
+           "euphoria": 6.1, "dysphoria": 1.4, "mood_tone": -3.2},
+ "label": "月考排名下滑", "reason": "", "source": "calendar-plugin",
+ "ignored": []}
+```
+
+**为什么是增量而不是绝对值**：身体的情绪自己会走（`mood_valence` τ≈20 分钟、
+`stress` 约 15 分钟回基线）。写「直接设为 8 分」的接口，第二天一定和引擎打架；
+写增量则「她因为这件事高兴了一点」与「然后照常褪去」两条逻辑都成立。
+
+**「预留」的含义**：`emotion` 是字典通道，认得出的键（`valence` / `intensity` /
+`stress_delta` / `depression_delta` / `label` / `reason` / `source`）并入同名参数；
+**认不出的键原样列进 `ignored`**，不报错、也不猜它的意思。以后你的情绪模型加维度时，
+先把整包发过来——`ignored` 就是不生效的那几维，这边接住之前不会假装接住了。
+
+- `NaN` / `inf` 一律按 0 处理（否则 `min/max` 钳位会把它变成 +100，一句话顶满情绪）。
+- 累加而不是覆盖：一轮对话里多个分句各判一次不会互相覆盖。
+- 情绪三层各有时间尺度：`depression`（几天）> `mood_tone`（4 小时，只读）>
+  `stress`（15 分钟）> `mood_valence`（20 分钟，自衰减）。
+
+### 16.10 `log_exercise(kind, minutes, ...)` — 写入（v1.5.0）
+
+外部插件报告一次运动。复用日程运动用的**同一条入口** `engine.request_exercise`，
+不另造运动模型。
+
+```python
+log_exercise(kind="去操场跑步", minutes=30, source="calendar-plugin")
+log_exercise(kind="瑜伽拉伸", minutes=20)
+```
+
+- `kind` 是运动名（自由文本），按关键词认**程式**：
+  `cardio`（跑步/骑车/游泳/球类/跳绳…）、`strength`（力量/撸铁/深蹲/卧推…）、
+  `yoga`（瑜伽/拉伸/普拉提…）。认不出时程式为空串，引擎按中等强度处理。
+- 程式决定强度：`cardio → mid`、`strength → high`、`yoga → low`，
+  并决定间歇结构（跑多久 / 歇多久）与运动后 `DOMS` 的强度。
+- **强度不接受外部指定**：日程插件给不出配速与间歇结构，硬收一个 `"high"` 只是假装知道。
+  这是已知限制。
+- `minutes` 夹在 **5 分钟 ~ 引擎上限**（`exercise.max_minutes`，默认 45）之间。
+
+返回：
+
+```json
+{"ok": true, "version": 1, "request_id": "", "accepted": true,
+ "kind": "去操场跑步", "style": "cardio", "minutes": 30.0, "refused": "",
+ "source": "calendar-plugin", "note": "",
+ "state": {"exercising": true, "exercise_intent": "mid", "energy": 80.0,
+           "pain": 0.0, "thirst": 20.0}}
+```
+
+**`accepted: false` 不是错误**，是身体对日程投的反对票，原因在 `refused` 里，
+原样返回。会被否决的情形：正在睡 / 正在疼（按程式分档）/ 肌肉酸痛未恢复 /
+室外体感过于极端 / 严重缺水 / 精力不足（含睡眠债扣分）/ 昨晚睡得太少 /
+运动功能已在配置中关闭 / 正在住院。
+
+### 16.11 `report_environment(indoor, location="", ...)` — 写入（v1.5.0）
+
+外部插件报告「她此刻在室内还是室外」。日程插件按课表知道下一节是体育课还是自习，
+比身体从地点名里认关键词（操场 / 教室 / 宿舍）准得多。
+
+```python
+report_environment(indoor=False, location="操场", source="calendar-plugin")
+report_environment(indoor="室内")      # 字符串也收
+```
+
+- `indoor`：`True` = 室内。宽松收 `1/0`、`"true"/"false"`、`"室内"/"室外"`；
+  **认不出的写法返回 `ok: false`，不默认成室内**悄悄写进去。
+- 写进去之后立刻生效：风冷只在室外算，室外极端天气与大风还会否决运动。
+- 联动侧另外记一条「对方声明」，**保鲜期 30 分钟**：期间天气循环每半小时那次
+  关键词猜测不会把它覆盖回去；过期后自动退回猜测 —— 免得对方掉线后她永远停在「在操场」。
+- `location` 会同时写进联动的地点线索（影响室内外判断与天气城市之外的场景描述）。
+
+```json
+{"ok": true, "version": 1, "request_id": "env-1",
+ "indoor": false, "changed": true, "location": "操场", "source": "calendar-plugin",
+ "env": {"indoor": false, "temp_c": 18.0, "feels_c": 16.4, "humidity": 62.0,
+         "load": 0.21, "wind_ms": 3.2},
+ "declared_ttl_s": 1800.0}
+```
+
+### 16.12 契约
 
 1. **单位固定**：`bac` = g/L，`chyme_alcohol` = g，`volume_ml` = mL，`world_t` = 秒（float，单调递增）。
-2. **幂等**：`log_drink` 的 `request_id` 重复提交只生效一次。
-3. **部分成功**：未知食材不抛错，`unknown` 列出，`ok` 仍为 `true`。
-4. **只读无副作用**：`drunk_snapshot` / `get_clock` / `list_foods` 不触发仿真步进、不落盘。
+2. **幂等**：`log_drink` / `log_meal` / `apply_emotion` / `log_exercise` / `report_environment`
+   的 `request_id` 重复提交只生效一次，
+   第二次返回 `duplicate: true`，且**不再改动身体状态**。
+3. **部分成功**：未知食材不抛错，`unknown` 列出，`ok` 仍为 `true`；
+   `apply_emotion` 认不出的键列进 `ignored`，同样不报错。
+4. **只读无副作用**：`drunk_snapshot` / `get_clock` / `list_foods` / `get_state` / `body_sensation`
+   不触发仿真步进、不落盘。
 5. **版本**：返回里带 `version`，以后加字段不改已有字段语义。
-6. **频率**：只读接口建议 30~60 秒一次（调用方可缓存）；`log_drink` 是低频写。
+6. **频率**：只读接口建议 30~60 秒一次（调用方可缓存）；`log_drink` / `log_exercise` 是低频写。
 7. **能力声明**：调用方 `_manifest.json` 必须声明 `api.call`，否则宿主抛 `[E_CAPABILITY_DENIED]`。
+8. **写入一律是增量**：`adjust_mood` 与 `apply_emotion` 都不设绝对值 ——
+   身体的情绪会自己衰减，写死一个数第二天必然和引擎打架。
+9. **否决不是失败**：`log_exercise` 返回 `accepted: false` 表示身体拒绝了这次运动，
+   `ok` 仍为 `true`、原因在 `refused` 里；只有参数错或身体未就绪时才 `ok: false`。
+10. **外部声明有保鲜期**：`report_environment` 与拉取到的 `indoor` 都只算 30 分钟，
+   过期后身体退回按地点关键词猜。这不是缺陷 —— 对方掉线后继续用旧值，等于让她永远停在操场。
+11. **缺省不等于零**：拉取型字段（`indoor` / `sleep` / `current`）对方没给就是 `None` / 空，
+   身体**不会**把它当成「室内」「醒着」「在活动」；调用方要按「没有信息」处理。
+
+---
+
+## 十七、外部日程插件联动的字段契约
+
+> 这一节是**本插件期待那个尚未发布的日程插件提供什么**。
+> 反过来，「她此刻什么感觉」已经由 16.8 备好，对方直接调即可。
+> 对方尚未实现这些接口；实现之后，本插件**不需要改动**就能接上。
+
+### 17.1 生活状态：`get_life_state()` — 对方实现，本插件拉取
+
+把「日程引擎」填 `student`（或留 `auto` 且没装麦生活/麦织）时，本插件每 5 分钟
+（`link.interval_seconds`）调一次 `api.call("<插件ID>.get_life_state")`。
+
+最小可用形状（字段名与本插件对麦生活的既有映射保持同名，双方省一层翻译）：
+
+```json
+{
+  "ready": true,
+  "enabled": true,
+  "date": "2026-12-12",
+  "queried_at": "2026-12-12T10:30:00+08:00",
+
+  "sleep_phase": "awake",
+  "current": {"kind": "class", "summary": "数学课",
+              "location": "高三(2)班", "start": "08:00", "end": "08:45"},
+  "next_plan": {"kind": "meal", "summary": "午饭", "start": "12:10", "end": "12:40"},
+  "sleep_until": "",
+  "indoor": true,
+
+  "energy": 62,
+  "mood": 15
+}
+```
+
+| 字段 | 本插件怎么用 |
+|---|---|
+| `ready` / `enabled` | 任一为 `false` → 视为「没有信息」，保持上次注入值，两个周期后回落中性。**不会**把睡眠/活动归零。 |
+| `sleep_phase` | 睡眠深度映射，取值 `awake` / `woken` / `falling_asleep` / `light_sleep` / `deep_sleep`。给不出就留空 —— **不要**为了填字段写 `awake`，那等于替身体宣布「她醒着」。 |
+| `current.kind` | 活动强度。认这七个：`sleep` 0.0 / `rest` 0.05 / `break` 0.08 / `free` 0.10 / `meal` 0.10 / `class` 0.20 / `study` 0.25；认不出的按 0.0（静息）。`kind == "sleep"` 且没给 `sleep_phase` 时按浅睡处理。 |
+| `current.summary` | 文本。三餐（`kind == "meal"`）与运动（关键词）都从这句话里认；**点名具体食物**（「食堂吃午饭：番茄炒蛋配米饭」）才能记到具体食材，写「吃饭」就只能按餐段配。 |
+| `current.start` / `end` | 与 `date` 一起做三餐去重键；缺了也不会重复触发，但跨天去重会退化成按墙钟日期。 |
+| `current.location` | 室内外判断（进而影响天气对体温/运动的修正）。 |
+| `indoor`（**v1.5.0 新增，推荐给**） | 她此刻在不在室内。**真布尔**：`true` = 室内。也认 `env_indoor` / `is_indoor` / `current.indoor`，以及取反的 `outdoor` / `is_outdoor`。给了就压过地点关键词；保鲜期 30 分钟。**没给就留空，别为了填字段写 `true`** —— 那等于替身体宣布「她在屋里」，风冷与室外天气否决会跟着错。 |
+| `next_plan` | 注入对话时补一句「日程上 12:10 的下一步是「午饭」」。 |
+| `sleep_until` | 睡着时「醒来时刻」以它为准（ISO，带时区）。 |
+| `queried_at` | 时钟对齐（`link.sync_clock`）用，带时区。 |
+| `energy` / `mood` | **只作参考**，写进联动状态与对话提示，**不写进身体** —— 身体精力由 ATP 派生、心情有自己的驱动，直传会让两套模型互相覆盖。 |
+
+本插件对这份数据只做三件事：写 `engine.link_sleep` / `engine.link_activity` /
+`engine.link_wake_hour`，触发三餐，认运动。**不会**推进你的世界、不会写你的存档。
+
+### 17.2 对方怎么把「吃了什么 / 做了什么运动」交过来
+
+两条路，任选或都用：
+
+1. **走 17.1 的 `current.summary`**：本插件自己解析（关键词认食物、认运动程式）。
+   省事，但只能记住摘要里出现的词。
+2. **直接写**：`log_meal(items=[{"label":"番茄炒蛋","amount_g":180}, ...], note="食堂")`
+   与 `log_exercise(kind="去操场跑步", minutes=30)` —— 精确到克与分钟，且带 `request_id` 幂等。
+   见 16.5 与 16.10。
+
+### 17.3 反方向：把情绪写回身体
+
+用 16.9 的 `apply_emotion`。**用增量**（这件事让她高兴了 +30），不要试图设绝对值；
+认不出的维度照原样发过来，`ignored` 会告诉你是哪几维还没被接住。
 
 ---
 

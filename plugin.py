@@ -31,7 +31,7 @@ from maibot_sdk.types import (
 
 from .body import BodyEngine, BodyState, EventBus, brief, build_html, describe
 from .body.history import build_history_payload
-from .body.translate import feeling_bar_pct, feeling_word
+from .body.translate import feeling_bar_pct, feeling_word, tone_word
 from .body.food import (
     _FOOD_EXTRA_ADDED,
     ALL_FOODS,
@@ -55,10 +55,18 @@ from .body import blood as _blood
 from .body import immune as _immune
 from .body import nutrition as _nutrition
 from .body import habits as _habits
-from .config import LifeBodyConfig
-from .link import LifeLink
+from .config import (
+    LifeBodyConfig,
+    size_normalize,
+    size_token,
+    style_normalize,
+    style_token,
+    theme_normalize,
+    theme_token,
+)
+from .link import INDOOR_TTL, LifeLink, style_for_exercise
 
-PLUGIN_VERSION = "1.4.3"
+PLUGIN_VERSION = "1.5.0"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
@@ -474,10 +482,82 @@ def _chat_scope_allows(inject_private: bool, inject_group: bool,
     return bool(inject_group) if is_group else bool(inject_private)
 
 
+def _parse_indoor(value: Any) -> bool | None:
+    """把外部传来的「室内 / 室外」解析成布尔。解析不出返回 None。
+
+    为什么不用 isinstance(value, bool)：宿主跨进程传过来可能是布尔，
+    也可能是 "true" / "室内" / 1 这些。接口既然开放给第三方，
+    这里就宽松收，解析不出的返回 None 让调用方明确报错，
+    而不是默认成"室内"悄悄写进去。
+    """
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return None
+    text = str(value or "").strip().lower()
+    if text in ("1", "true", "yes", "on", "indoor", "inside", "室内", "屋里", "里面", "室内环境"):
+        return True
+    if text in ("0", "false", "no", "off", "outdoor", "outside", "室外", "户外", "外面", "室外环境"):
+        return False
+    return None
+
+
+def _is_sick(s: Any) -> bool:
+    """她此刻算不算「生病」。三条判据取或，阈值都写在下面一行里。
+
+    为什么不是看 health：health 是长期综合健康，一场普通感冒期间它照样是
+    100 —— 用它当「病了没」会永远输出「没病」。真正的信号是感染负荷、
+    生病行为强度，以及是否正在住院。
+
+      - infection >= 0.05：感染曲线已经起来了（引擎的 spawn 起点就是 0.05）
+      - sickness >= 0.25：生病行为（乏力、食欲差、畏寒）已经看得出
+      - 住院中：无论指标如何都算病着
+    """
+
+    if float(getattr(s, "hospital_until", 0.0) or 0.0) > float(getattr(s, "t", 0.0) or 0.0):
+        return True
+    if float(getattr(s, "infection", 0.0) or 0.0) >= 0.05:
+        return True
+    return float(getattr(s, "sickness", 0.0) or 0.0) >= 0.25
+
+
 class LifeBodyPlugin(MaiBotPlugin):
     """麦麦身体插件。"""
 
     config_model = LifeBodyConfig
+
+    def normalize_plugin_config(self, config: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        """Runner 在配置落盘/注入前调用的归一化钩子。
+
+        把旧版本的英文枚举值（poster / monitor / journal / band、dark / light、
+        large / compact）翻成 v1.5.0 起的中文枚举，这样升级迁移写回的
+        config.toml 直接是干净的中文值，配置页下拉框的当前选中不会落空。
+        认不出的值由 *_normalize 回落默认，与字段校验器的行为一致。
+        """
+
+        changed = False
+        ui = config.get("ui")
+        if isinstance(ui, dict):
+            new_style = style_normalize(ui.get("style"))
+            if ui.get("style") != new_style:
+                ui["style"] = new_style
+                changed = True
+        card = config.get("card")
+        if isinstance(card, dict):
+            new_theme = theme_normalize(card.get("theme"))
+            if card.get("theme") != new_theme:
+                card["theme"] = new_theme
+                changed = True
+            new_size = size_normalize(card.get("size"))
+            if card.get("size") != new_size:
+                card["size"] = new_size
+                changed = True
+        return config, changed
 
     def __init__(self) -> None:
         """初始化运行期容器。"""
@@ -491,6 +571,11 @@ class LifeBodyPlugin(MaiBotPlugin):
         # 跨插件写接口的 request_id 幂等窗口（防重复记账）
         self._drink_seen: deque[str] = deque(maxlen=256)
         self._meal_seen: deque[str] = deque(maxlen=256)
+        # v1.5.0：外部写入的幂等键。与上面两个同样只留最近 256 条 ——
+        # 幂等是为「同一条消息重试」准备的，不是账本，记多了没意义。
+        self._emotion_seen: deque[str] = deque(maxlen=256)
+        self._exercise_seen: deque[str] = deque(maxlen=256)
+        self._env_seen: deque[str] = deque(maxlen=256)
         self._last_step_wall = 0.0
         # 情绪自评（v1.2.5）：上次判定的墙钟时刻，用于防抖
         self._emotion_last_at = 0.0
@@ -1244,6 +1329,46 @@ class LifeBodyPlugin(MaiBotPlugin):
         s.env_updated_at = float(outdoor.get("fetched_at") or 0.0)
         s.env_wind_ms = float(outdoor.get("wind_ms") or 0.0)
 
+    def _write_link_diag(self, link: Any, data: dict | None = None) -> None:
+        """把这次联动结果落到 data/plugins/maibot-body-emulator/link.json。
+
+        为什么要它：这条链路原本是黑盒 —— 成功不打日志（只有三餐/运动/室内外
+        这些具体事件才写一行），失败也不打日志，所以「没连上」和「连上了但
+        今天没什么可同步的」在日志里长得一模一样。排查只能靠猜。
+
+        写一份和麦麦生活侧 link.json 同构的诊断（at / provider / plugin_id /
+        ok / miss_count / last_error），排查时先看这个文件，不用翻日志。
+        失败静默：诊断写不进去不能反过来影响联动。
+        """
+
+        try:
+            st = link.status()
+            payload = {
+                "at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+                "provider": st.get("provider"),
+                "provider_mode": st.get("provider_mode"),
+                "provider_resolved": st.get("provider_resolved"),
+                "plugin_id": st.get("plugin_id"),
+                "ok": bool(data),
+                "miss_count": int(getattr(self, "_link_miss", 0) or 0),
+                "last_error": st.get("last_error") or "",
+                "last_ok": st.get("last_ok") or 0,
+                "kind": (data or {}).get("kind") or "",
+                "summary": (data or {}).get("summary") or "",
+                "sleep": (data or {}).get("sleep"),
+                "activity": (data or {}).get("activity"),
+                "indoor": (data or {}).get("indoor"),
+                "engine_link_sleep": getattr(self._engine, "link_sleep", None),
+                "engine_link_activity": getattr(self._engine, "link_activity", None),
+                "sync_activity": bool(getattr(self.config.link, "sync_activity", False)),
+                "sync_meal": bool(getattr(self.config.link, "sync_meal", False)),
+                "interval_seconds": float(getattr(self.config.link, "interval_seconds", 60.0)),
+            }
+            (self._data_dir() / "link.json").write_text(
+                json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+        except Exception:  # noqa: BLE001 - 诊断不能影响联动
+            pass
+
     async def _linker(self) -> None:
         """联动后台循环：定时拉麦生活状态，喂给引擎。
 
@@ -1253,18 +1378,19 @@ class LifeBodyPlugin(MaiBotPlugin):
 
         interval = max(10.0, float(self.config.link.interval_seconds))
         try:
+            # v1.5.0：先立刻跑一次，再进定时循环。
+            # 旧实现先 sleep(interval)，于是「联动到底连上没有」要等满一个周期才有线索；
+            # 而这条路径失败时本来就不打日志（见 _link_cycle 的注释），
+            # 结果只能靠面板怀疑，排查时没有任何可看的证据。
             while True:
+                if self._ready and self._link is not None and self.config.link.enabled:
+                    try:
+                        await self._link_cycle()
+                    except Exception as exc:  # noqa: BLE001 - 联动失败不能拖垮插件
+                        self._get_logger().warning(
+                            "麦麦身体联动失败：%s: %s", type(exc).__name__, exc
+                        )
                 await asyncio.sleep(interval)
-                if not self._ready or self._link is None:
-                    continue
-                if not self.config.link.enabled:
-                    continue
-                try:
-                    await self._link_cycle()
-                except Exception as exc:  # noqa: BLE001 - 联动失败不能拖垮插件
-                    self._get_logger().warning(
-                        "麦麦身体联动失败：%s: %s", type(exc).__name__, exc
-                    )
         except asyncio.CancelledError:
             raise
 
@@ -1278,6 +1404,19 @@ class LifeBodyPlugin(MaiBotPlugin):
 
         data = await link.pull()
         if not data:
+            # v1.5.0：失败必须留痕。旧实现这里直接 return，且只有在「曾经成功过」
+            # 才会打失联告警 —— 从没连上过就永远静默，日志和面板都看不出是没装、
+            # 被拒、超时还是对方返回空。现在按「第 1、3 次 + 每 10 次」打一行，
+            # 并落一份 link.json 供排查（与麦麦生活的诊断文件同一套思路）。
+            self._link_miss = int(getattr(self, "_link_miss", 0)) + 1
+            if self._link_miss in (1, 3) or self._link_miss % 10 == 0:
+                st = link.status()
+                self._get_logger().warning(
+                    "联动没拿到日程（第 %d 次）：引擎=%s 插件=%s 错误=%s",
+                    self._link_miss, st.get("provider"), st.get("plugin_id"),
+                    st.get("last_error") or "无（对方返回空）",
+                )
+            self._write_link_diag(link)
             # 麦生活掉线/超时：超过两个拉取周期还拿不到状态，就把注入值退回中性。
             # 早前一直保留上次的值，半夜断线会让她"停在深睡"里直到重启。
             interval = max(10.0, float(self.config.link.interval_seconds))
@@ -1292,6 +1431,29 @@ class LifeBodyPlugin(MaiBotPlugin):
                         "麦生活联动已失联 %.0f 秒，睡眠/活动注入值退回中性", time.time() - last_ok
                     )
             return
+
+        # ---- 室内外（v1.5.0 补齐）----
+        # 学生插件按课表知道她此刻在教室、操场还是宿舍，比我们从地点关键词猜准。
+        # 它给了就直接写，不等天气那半小时一轮；没给就保持原判（guess_indoor 兜底）。
+        # 注意 data["indoor"] 为 None 表示「对方没说」，不等于「在室内」。
+        _indoor = data.get("indoor")
+        if isinstance(_indoor, bool) and bool(self._s.env_indoor) != _indoor:
+            self._s.env_indoor = _indoor
+            self._get_logger().info(
+                "日程声明室内外：%s（地点：%s）",
+                "室内" if _indoor else "室外",
+                str(data.get("location") or "-"),
+            )
+
+        self._link_miss = 0
+        if not getattr(self, "_link_ok_logged", False):
+            self._link_ok_logged = True
+            self._get_logger().info(
+                "联动已接上：引擎=%s 插件=%s 此刻=%s（%s）",
+                link.status().get("provider"), link.status().get("plugin_id"),
+                data.get("kind") or "-", data.get("summary") or "-",
+            )
+        self._write_link_diag(link, data)
 
         cfg = self.config.link
         if cfg.sync_activity:
@@ -1872,6 +2034,18 @@ class LifeBodyPlugin(MaiBotPlugin):
             })
         self._get_logger().debug("住院静默，忽略消息：%s", why)
         return {"action": "abort", "modified_kwargs": {"message": message} if message is not None else {}}
+
+    @API(name="webui_ui", description="界面外观：当前选中的风格（卡片与网页共用）", version="1", public=False)
+    async def webui_ui(self, **kwargs: Any) -> dict[str, Any]:
+        """返回当前界面风格，供网页在启动时切皮肤。
+
+        风格只有一个来源 —— 配置里的 [ui] style。网页与 /body 卡片共用它，
+        所以这里不做任何「按页面不同」的分支。取值非法时由前端兜底成 poster。
+        """
+
+        del kwargs
+        ui_cfg = getattr(self.config, "ui", None)
+        return {"style": style_token(getattr(ui_cfg, "style", "大字报"))}
 
     @API(name="webui_now", description="麦麦此刻的身体状态：体征、体感、胃内容物与今日行为计数", version="1", public=False)
     async def webui_now(self, **kwargs: Any) -> dict[str, Any]:
@@ -3162,6 +3336,387 @@ class LifeBodyPlugin(MaiBotPlugin):
             "label": str(label or reason or "")[:80],
         }
 
+    # ===== v1.5.0：给「日程 / 情绪」类插件的公开 API（2026-12-12）=====
+    # 与上面那批的分工：上面（drunk_snapshot / get_state / log_meal / adjust_mood…）
+    # 是给「厨房、醉酒」这类**功能性**下游用的，问的是「她饿不饿、醉没醉」；
+    # 下面这三个是给**日程 / 情绪**类插件用的，问的是「她此刻什么感觉」，
+    # 以及把「她高兴了」「她去跑步了」写回来。
+    # 方向口径沿用 WebUI 的改名约定（body/translate.py 的 FEELING_DIRECTION）：
+    # 饱腹 = 100 − hunger、水分 = 100 − thirst，原始字段另放在 raw 里。
+
+    @API(name="body_sensation", description="只读：此刻的八项体感（精力/饱腹/水分/压力/疼痛/心境/欣快/烦躁）+ 是否生病 / 是否生理期", version="1", public=True)
+    async def body_sensation(self, **kwargs: Any) -> dict[str, Any]:
+        """一次拿到「她此刻什么感觉」。纯读：不推进仿真、不落盘。
+
+        八个量的方向统一成「值高 = 这一项更强」，其中饱腹与水分已经翻成正向
+        （100 = 吃得很饱 / 水分充足），对接方不必自己猜方向；要按原始语义
+        算的看 raw。
+
+        心境（mood）给的是 mood_tone：−60~+40、时间常数 4 小时的心境底色，
+        不是 mood_valence（20 分钟就散掉的瞬时情绪）。两者都在 raw 里 ——
+        要区分「这一句话让她开心」与「她今天心情好」时用 raw 那两个字段。
+
+        是否生病看 ill.sick，**不要**拿 raw.health 当判据：health 是长期
+        综合健康，普通感冒期间它照样是 100。
+        """
+
+        del kwargs
+        if not self._ready or self._engine is None:
+            return {"ok": False, "version": 1, "error": "身体尚未就绪"}
+
+        s = self._s
+        energy = float(getattr(s, "energy", 0.0) or 0.0)
+        hunger = float(getattr(s, "hunger", 0.0) or 0.0)
+        thirst = float(getattr(s, "thirst", 0.0) or 0.0)
+        stress = float(getattr(s, "stress", 0.0) or 0.0)
+        pain = float(getattr(s, "pain", 0.0) or 0.0)
+        tone = float(getattr(s, "mood_tone", 0.0) or 0.0)
+        euphoria = float(getattr(s, "euphoria", 0.0) or 0.0)
+        dysphoria = float(getattr(s, "dysphoria", 0.0) or 0.0)
+        satiety = max(0.0, min(100.0, 100.0 - hunger))
+        hydration = max(0.0, min(100.0, 100.0 - thirst))
+        hour = float(getattr(s, "hour", 0.0) or 0.0)
+        hh = int(hour) % 24
+        mm = int(max(0.0, hour - int(hour)) * 60)
+        return {
+            "ok": True,
+            "version": 1,
+            "sim_day": int(self._body_sim_day()),
+            "clock": "%02d:%02d" % (hh, mm),
+            "world_t": float(s.t),
+            "wall_t": float(time.time()),
+            "sleeping": bool(s.sleeping),
+            "sleep_stage": str(getattr(s, "sleep_stage", "awake") or "awake"),
+            # ---- 睡眠（v1.5.0 补齐：之前只有顶层的 sleeping，没有睡眠债）----
+            "sleep": {
+                "sleeping": bool(s.sleeping),
+                "stage": str(getattr(s, "sleep_stage", "awake") or "awake"),
+                # 睡眠债按**小时**记：欠多少小时的觉。长期熬夜累积，慢慢还。
+                "debt_h": round(float(getattr(s, "sleep_debt", 0.0) or 0.0), 2),
+                # 这债折算成精力扣分（每小时 ≈ −4 点，上限 −25），
+                # 运动否决与「有效精力」用的就是它，对接方不必自己再算一遍。
+                "debt_penalty": round(
+                    float(self._engine._sleep_debt_penalty()) if self._engine else 0.0, 1),
+                # 最近一次**完整**睡眠的时长（小时），午睡不计
+                "last_sleep_hours": round(float(getattr(s, "last_sleep_hours", 0.0) or 0.0), 2),
+                # 最近一觉的质量评分 0~100（0 = 还没有可评的整觉）
+                "quality": round(float(getattr(s, "sleep_quality", 0.0) or 0.0), 1),
+                "forced_sleep": bool(getattr(s, "forced_sleep", False)),
+            },
+            # ---- 八项体感（0~100；饱腹/水分已翻成正向）----
+            "energy": round(energy, 1),
+            "satiety": round(satiety, 1),
+            "hydration": round(hydration, 1),
+            "stress": round(stress, 1),
+            "pain": round(pain, 1),
+            "mood": round(tone, 1),
+            "euphoria": round(euphoria, 1),
+            "dysphoria": round(dysphoria, 1),
+            # ---- 可直接说出口的中文分档词 ----
+            "words": {
+                "energy": feeling_word("energy", energy),
+                "satiety": feeling_word("hunger", hunger),
+                "hydration": feeling_word("thirst", thirst),
+                "stress": feeling_word("stress", stress),
+                "pain": feeling_word("pain", pain),
+                # 心境用 mood_tone 自己的双向分档表（translate.TONE_LEVELS）：
+                # 借用 depression 那张 0~100 的表会把中性 0 读成「明显抑郁」。
+                "mood": tone_word(tone),
+                "euphoria": feeling_word("euphoria", euphoria),
+                "dysphoria": feeling_word("dysphoria", dysphoria),
+            },
+            # ---- 原始字段：不做方向转换，语义与 get_state 一致 ----
+            "raw": {
+                "energy": round(energy, 2),
+                "hunger": round(hunger, 2),
+                "thirst": round(thirst, 2),
+                "stress": round(stress, 2),
+                "pain": round(pain, 2),
+                "mood_tone": round(tone, 2),
+                "mood_valence": round(float(getattr(s, "mood_valence", 0.0) or 0.0), 2),
+                "depression": round(float(getattr(s, "depression", 0.0) or 0.0), 2),
+                "euphoria": round(euphoria, 2),
+                "dysphoria": round(dysphoria, 2),
+                "health": round(float(getattr(s, "health", 0.0) or 0.0), 1),
+            },
+            # ---- 是否生病 ----
+            "ill": {
+                "sick": _is_sick(s),
+                "sickness": round(float(getattr(s, "sickness", 0.0) or 0.0), 3),
+                "infection": round(float(getattr(s, "infection", 0.0) or 0.0), 3),
+                "infection_type": str(getattr(s, "infection_type", "") or ""),
+                "infection_site": str(getattr(s, "infection_site", "") or ""),
+                "fever_drive": round(float(getattr(s, "fever_drive", 0.0) or 0.0), 2),
+                "crp": round(float(getattr(s, "crp", 0.0) or 0.0), 1),
+                "wbc": round(float(getattr(s, "wbc", 0.0) or 0.0), 2),
+                "hospital": float(getattr(s, "hospital_until", 0.0) or 0.0) > float(s.t),
+                "critical": bool(getattr(s, "critical", False)),
+            },
+            # ---- 是否生理期 ----
+            "period": {
+                "on_period": bool(getattr(s, "menstruating", False)),
+                "menarche_done": bool(getattr(s, "menarche_done", False)),
+                "phase": str(getattr(s, "menstrual_phase", "") or ""),
+                "uterus_phase": str(getattr(s, "uterus_phase", "") or ""),
+                "day": round(float(getattr(s, "menstrual_day", 0.0) or 0.0), 1),
+                "flow": round(float(getattr(s, "menstrual_flow", 0.0) or 0.0), 2),
+                "pms": round(float(getattr(s, "pms_load", 0.0) or 0.0), 2),
+                "cycle_length": round(float(getattr(s, "cycle_length", 28.0) or 28.0), 1),
+            },
+            # ---- 现成的一句话，可以直接塞进对方的叙述模板 ----
+            "text": describe(s),
+            "brief": brief(s),
+        }
+
+    @API(name="apply_emotion", description="写入：情绪状态写入（预留通道，按增量生效并自然衰减）", version="1", public=True)
+    async def apply_emotion(self, valence: float = 0.0, intensity: float = 1.0,
+                            stress_delta: float = 0.0, depression_delta: float = 0.0,
+                            label: str = "", reason: str = "", source: str = "",
+                            request_id: str = "", emotion: Any = None,
+                            **kwargs: Any) -> dict[str, Any]:
+        """把一段情绪状态写进身体。
+
+        为什么是**增量**而不是「直接设成 8 分」：身体的情绪会自己走
+        （mood_valence 约 20 分钟衰减回 0、stress 约 15 分钟回基线）。
+        写绝对值的接口第二天一定和引擎打架；写增量则两条逻辑都成立 ——
+        她因为这件事高兴了一点，然后照常褪去。
+
+        参数口径：
+          valence           −100~+100 的瞬时情绪效价（正 = 愉悦），乘 intensity
+          intensity         0~2 的力度系数，用来表达「同向但更轻 / 更重」
+          stress_delta      压力增量，夹在 ±20（与 adjust_mood 同一上限）
+          depression_delta  长期心境增量，夹在 ±20
+          label / reason    回显，便于审计是哪个事件写的
+          request_id        幂等键：同一条消息重试只生效一次
+
+        「预留」的含义：emotion 是一个**字典通道**，认得出的键
+        （valence / intensity / stress_delta / depression_delta / label /
+        reason / source）会并入同名参数；认不出的键原样列进 ignored，
+        不报错、也不猜它的意思。以后对方的情绪模型加维度时，先把整包发过来，
+        这边再决定要不要接 —— 接住之前不会假装已经接住了。
+        """
+
+        del kwargs
+        if not self._ready or self._engine is None:
+            return {"ok": False, "version": 1, "error": "身体尚未就绪"}
+
+        def _num(v: Any) -> float:
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                return 0.0
+            # float("nan")/float("inf") 不抛异常，会穿过后面的 min/max 钳位
+            # （NaN 被钳成 +100），一句话就能把情绪顶满。非有限值按 0 处理。
+            return x if math.isfinite(x) else 0.0
+
+        known = ("valence", "intensity", "stress_delta", "depression_delta",
+                 "label", "reason", "source")
+        payload: dict[str, Any] = {}
+        ignored: list[str] = []
+        if isinstance(emotion, dict):
+            for key in emotion:
+                if key in known:
+                    payload[key] = emotion[key]
+                else:
+                    ignored.append(str(key))
+
+        rid = str(request_id or "").strip()
+        if rid and rid in self._emotion_seen:
+            return {"ok": True, "version": 1, "duplicate": True, "request_id": rid}
+
+        val = _num(payload.get("valence", valence)) * max(
+            0.0, min(2.0, _num(payload.get("intensity", intensity)) or 1.0))
+        ds = max(-20.0, min(20.0, _num(payload.get("stress_delta", stress_delta))))
+        dd = max(-20.0, min(20.0, _num(payload.get("depression_delta", depression_delta))))
+        val = max(-100.0, min(100.0, val))
+        lbl = str(payload.get("label", label) or "")[:80]
+        rsn = str(payload.get("reason", reason) or "")[:160]
+        src = str(payload.get("source", source) or "")[:60]
+
+        s = self._s
+        try:
+            if ds:
+                s.stress = max(0.0, min(100.0, float(getattr(s, "stress", 0.0) or 0.0) + ds))
+            if dd:
+                s.depression = max(0.0, min(100.0, float(getattr(s, "depression", 0.0) or 0.0) + dd))
+            if val:
+                # 累加而不是覆盖：一轮对话可能有多个分句各判一次情绪
+                s.mood_valence = max(-100.0, min(100.0,
+                                                 float(getattr(s, "mood_valence", 0.0) or 0.0) + val))
+        except Exception as exc:  # noqa: BLE001 - 跨插件接口不得把异常抛回去
+            return {"ok": False, "version": 1, "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+        if rid:
+            self._emotion_seen.append(rid)
+
+        return {
+            "ok": True,
+            "version": 1,
+            "request_id": rid,
+            "applied": {
+                "valence": round(val, 2),
+                "stress_delta": round(ds, 2),
+                "depression_delta": round(dd, 2),
+            },
+            "state": {
+                "mood_valence": round(float(getattr(s, "mood_valence", 0.0) or 0.0), 2),
+                "stress": round(float(getattr(s, "stress", 0.0) or 0.0), 2),
+                "depression": round(float(getattr(s, "depression", 0.0) or 0.0), 2),
+                "euphoria": round(float(getattr(s, "euphoria", 0.0) or 0.0), 2),
+                "dysphoria": round(float(getattr(s, "dysphoria", 0.0) or 0.0), 2),
+                "mood_tone": round(float(getattr(s, "mood_tone", 0.0) or 0.0), 2),
+            },
+            "label": lbl,
+            "reason": rsn,
+            "source": src,
+            # 没认出来的键照原样回报：对方据此知道"这一维还没被接住"，
+            # 而不是发完之后以为生效了。
+            "ignored": ignored,
+        }
+
+    @API(name="log_exercise", description="写入：外部插件报告一次运动（种类 + 分钟数），交给身体自己的间歇模型跑", version="1", public=True)
+    async def log_exercise(self, kind: str = "", minutes: float = 30.0,
+                           request_id: str = "", note: str = "", source: str = "",
+                           **kwargs: Any) -> dict[str, Any]:
+        """把「她做了什么运动」写进身体。
+
+        复用 engine.request_exercise —— 也就是日程运动用的同一条入口，
+        不另造运动模型：程式决定强度（cardio→mid、strength→high、yoga→low），
+        时长夹在 5 分钟到引擎上限之间，然后由引擎按间歇节奏一段跑一段歇。
+
+        **强度不接受外部指定**：日程插件给不出配速与间歇结构，硬收一个
+        "high" 只会变成假装知道。这一条是已知限制，如实写在文档里。
+
+        身体可以否决（正在疼、正在睡、室外太热、精力不足、运动功能关闭），
+        否决原因原样返回在 refused 里，accepted=false —— 这不是错误，
+        是身体对日程投的反对票。
+        """
+
+        del kwargs
+        if not self._ready or self._engine is None:
+            return {"ok": False, "version": 1, "error": "身体尚未就绪"}
+
+        rid = str(request_id or "").strip()
+        if rid and rid in self._exercise_seen:
+            return {"ok": True, "version": 1, "duplicate": True, "request_id": rid}
+
+        text = str(kind or "").strip()
+        style = style_for_exercise(text)
+        try:
+            mins = float(minutes)
+        except (TypeError, ValueError):
+            mins = 30.0
+        if not math.isfinite(mins):
+            mins = 30.0
+        cap = float(getattr(self._engine, "exercise_max_minutes", 90.0) or 90.0)
+        mins = max(5.0, min(max(5.0, cap), mins))
+
+        try:
+            accepted = bool(self._engine.request_exercise("mid", mins, style))
+        except Exception as exc:  # noqa: BLE001 - 跨插件接口不得把异常抛回去
+            return {"ok": False, "version": 1, "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+        if rid:
+            self._exercise_seen.append(rid)
+
+        s = self._s
+        refused = ""
+        if not accepted:
+            refused = str(getattr(s, "exercise_refused", "") or "")
+            if not refused:
+                refused = ("运动功能已在配置中关闭"
+                           if not bool(getattr(self._engine, "exercise_enabled", True))
+                           else "身体拒绝了这次运动")
+        return {
+            "ok": True,
+            "version": 1,
+            "request_id": rid,
+            "accepted": accepted,
+            "kind": text,
+            # 认出程式就按它，认不出就空串（引擎会按"中等强度"处理）
+            "style": style,
+            "minutes": round(mins, 1),
+            "refused": refused,
+            "source": str(source or "")[:60],
+            "note": str(note or "")[:120],
+            "state": {
+                "exercising": bool(getattr(s, "exercising", False)),
+                "exercise_intent": str(getattr(s, "exercise_intent", "") or ""),
+                "energy": round(float(getattr(s, "energy", 0.0) or 0.0), 1),
+                "pain": round(float(getattr(s, "pain", 0.0) or 0.0), 1),
+                "thirst": round(float(getattr(s, "thirst", 0.0) or 0.0), 1),
+            },
+        }
+
+    @API(name="report_environment", description="写入：外部插件报告她此刻在室内还是室外（按课表比地名猜测准）", version="1", public=True)
+    async def report_environment(self, indoor: Any = None, location: str = "",
+                                 source: str = "", request_id: str = "",
+                                 **kwargs: Any) -> dict[str, Any]:
+        """外部插件告诉她此刻在室内还是室外。
+
+        为什么要这个口子：身体原本只能从地点名里认关键词（「操场」「教室」，
+        见 link._INDOOR_WORDS），认不出就沿用上次。日程插件按课表知道下一节
+        是体育课还是自习，比关键词准得多。
+
+        写进去之后两件事生效：
+          1. `env_indoor` 立刻改（风冷只在室外生效、室外极端天气还会否决运动）；
+          2. 联动侧记一条「对方声明」，带 30 分钟保鲜期 —— 期间天气循环每半小时
+             那次关键词猜测不会把它覆盖回去；过期后自动退回猜测，
+             免得对方掉线后她永远停在「在操场」。
+
+        宽松收：布尔直接收，`1/0`、`"true"/"false"`、`"室内"/"室外"` 也认；
+        认不出的返回 `ok=false` 并说明，**不默认成室内**悄悄写进去。
+        """
+
+        del kwargs
+        if not self._ready or self._engine is None:
+            return {"ok": False, "version": 1, "error": "身体尚未就绪"}
+
+        rid = str(request_id or "").strip()
+        if rid and rid in self._env_seen:
+            return {"ok": True, "version": 1, "duplicate": True, "request_id": rid}
+
+        if indoor is None:
+            return {"ok": False, "version": 1,
+                    "error": "缺少 indoor：要布尔值（True = 室内），也收 室内 / 室外 这类字符串"}
+        value = _parse_indoor(indoor)
+        if value is None:
+            return {"ok": False, "version": 1,
+                    "error": f"认不出室内外：{indoor!r}（可用 true/false、室内/室外、1/0）"}
+
+        s = self._s
+        before = bool(getattr(s, "env_indoor", True))
+        s.env_indoor = value
+        link = self._link
+        if link is not None:
+            link._declared_indoor = value
+            link._declared_indoor_at = time.time()
+            loc = str(location or "").strip()
+            if loc:
+                link._location_hint = loc
+        if rid:
+            self._env_seen.append(rid)
+
+        return {
+            "ok": True,
+            "version": 1,
+            "request_id": rid,
+            "indoor": value,
+            "changed": before != value,
+            "location": str(location or "")[:80],
+            "source": str(source or "")[:60],
+            "env": {
+                "indoor": bool(s.env_indoor),
+                "temp_c": round(float(getattr(s, "env_temp_c", 22.0) or 22.0), 1),
+                "feels_c": round(float(getattr(s, "env_feels_c", 22.0) or 22.0), 1),
+                "humidity": round(float(getattr(s, "env_humidity", 50.0) or 50.0), 1),
+                "load": round(float(getattr(s, "env_load", 0.0) or 0.0), 3),
+                "wind_ms": round(float(getattr(s, "env_wind_ms", 0.0) or 0.0), 1),
+            },
+            # 声明有效期：过期后身体退回按地点猜（与 link.INDOOR_TTL 同源）
+            "declared_ttl_s": float(INDOOR_TTL),
+        }
+
     @staticmethod
     def _portion_base_grams(item: Any) -> float:
         """从食物条目的 portion 字符串里抠出基准克数/毫升数。
@@ -3853,9 +4408,11 @@ class LifeBodyPlugin(MaiBotPlugin):
         if not stream_id:
             return False
         card_cfg = getattr(self.config, "card", None)
-        theme = str(getattr(card_cfg, "theme", "dark") or "dark")
-        size = str(getattr(card_cfg, "size", "large") or "large")
+        theme = theme_token(getattr(card_cfg, "theme", "深色"))
+        size = size_token(getattr(card_cfg, "size", "标准"))
         show_weather = bool(getattr(card_cfg, "show_weather", True))
+        ui_cfg = getattr(self.config, "ui", None)
+        style = style_token(getattr(ui_cfg, "style", "大字报"))
         total_h = float(self._s.t) / H2S + float(getattr(self._engine, "clock_offset", 0.0) or 0.0)
         day_no = total_h / 24.0 + 1.0
         date_text = weekday_text = ""
@@ -3875,13 +4432,14 @@ class LifeBodyPlugin(MaiBotPlugin):
                 date_text=date_text,
                 weekday_text=weekday_text,
                 show_weather=show_weather,
+                style=style,
             )
         except Exception as exc:  # 快照缺字段等构造期问题
             self.ctx.logger.warning("身体卡片 HTML 构建失败，退回文字: %s", exc)
             return False
         try:
-            from .body.card import SIZES as _CARD_SIZES
-            _w, _h = _CARD_SIZES.get(size, _CARD_SIZES["large"])
+            from .body.card import viewport_for as _card_viewport
+            _w, _h = _card_viewport(style, size)
             result = await self.ctx.render.html2png(
                 html_text,
                 selector="#card",

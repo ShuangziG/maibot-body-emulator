@@ -118,11 +118,15 @@
   var WAVE_WINDOW_SEC = 8;
 
   function waveColors() {
-    var cs = getComputedStyle(document.documentElement);
+    // v1.5.0：--series-* 定义在 .lb-root 上，从 documentElement 读永远读不到
+    // （now / timeline 早在 v1.3.2 就踩过同一个坑），于是 ECG / EEG 一直退回写死的
+    // #e74c3c / #5c6bc0 —— 不跟皮肤、也不跟明暗。改到 .lb-root 上读。
+    var root = document.querySelector('.lb-root') || document.body || document.documentElement;
+    var cs = getComputedStyle(root);
     return {
       ecg: cs.getPropertyValue('--series-3').trim() || '#e74c3c',
       eeg: cs.getPropertyValue('--series-1').trim() || '#5c6bc0',
-      grid: 'rgba(128,128,128,0.15)'
+      grid: cs.getPropertyValue('--chart-grid').trim() || 'rgba(128,128,128,0.15)'
     };
   }
 

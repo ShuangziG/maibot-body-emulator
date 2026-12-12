@@ -2,8 +2,8 @@
   "manifest_version": 2,
   "id": "maibot-body-emulator",
   "name": "麦麦身体",
-  "version": "1.4.3",
-  "description": "让麦麦有一副真实运转的身体：心血管、呼吸、代谢、肾脏、内分泌、体温、消化道、血液与免疫连续仿真，可在 WebUI 里查看体征曲线、内脏细则、血液免疫指标、膳食营养结构与生活习惯，支持与 麦生活/麦织 联动，仿真引擎不消耗token。",
+  "version": "1.5.0",
+  "description": "让麦麦有一副会饿、会困、会生病的真实运转的身体。11 个生理系统，纯离线零 token。支持四种 WebUI 风格，可在 WebUI 里查看体征曲线、内脏细则、血液免疫指标、膳食营养结构与生活习惯。支持与 麦生活/麦织/麦麦生活-可能是学生 等日程插件联动。",
   "author": {
     "name": "Evil双子",
     "url": "https://github.com/ShuangziG"

@@ -46,7 +46,7 @@
 | 页面             | 内容 |
 |----------------| --- |
 | **💪麦麦此刻的身体**  | 身体时钟、8 项核心体征、8 项体感、状态自述、吃过什么、事件流、近 24 小时曲线、睡眠卡片（含整夜分期图） |
-| **⌚健康手环卡片**    | `/body` 在会话里发的那张图：6 个体征格子、大钟与天气、体感条、健康 / 睡眠 / 月经三个进度环；深/浅色与两种尺寸在 `[card]` 里切 |
+| **⌚身体卡片**      | `/body` 在会话里发的那张图：三种新风格（**大字报 / 监护仪 / 暖纸手账**，各有固定配色）与旧版健康手环；风格在 `[ui] style` 里切，手环配色与尺寸在 `[card]` 里切 |
 | **💤体征与睡眠统计**  | 6 / 12 / 24 / 48 小时生理曲线、事件流、采样回放（四个区块均可收起），以及最近 7 夜逐夜分期图与日/周/月/年睡眠统计 |
 | **🍞内脏与食物库** | 实时 ECG 心电与 EEG 脑电仿真、29 个分组共 160 项指标、326 种食物库（可搜索 / 筛选 / 排序）、各餐段的候选菜单 |
 | **🏃‍血液与生活习惯** | 血容量与红细胞分账、血红蛋白与携氧、铁与血小板、白细胞三分类与炎症指标、膳食营养结构与质量分、16 项生活习惯判定 |
@@ -77,6 +77,48 @@
 </table>
 
 <p align="center"><sub>点击任意一张看原尺寸；每一页的区块与字段说明见 <a href="docs/WebUI页面说明.md">WebUI 页面说明</a>。</sub></p>
+
+### 四种皮肤，各带明暗
+
+v1.5.0 起界面有自己的样子：`[ui] style` 一项同时管四个页面与 `/body` 卡片，
+`大字报`（默认）/ `监护仪` / `暖纸手账` / `旧版手环`。明暗不用单独配，跟着宿主的主题走。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-light.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-light.png" width="420" alt="大字报 · 亮色"></a><br>
+      <sub><b>大字报 · 亮色</b> · 纸白底、黑体巨钟、特粗分隔线，异常项标红</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-dark.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-dark.png" width="420" alt="大字报 · 暗色"></a><br>
+      <sub><b>大字报 · 暗色</b> · 同一版式反相，红色仍只留给异常与图表</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-light.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-light.png" width="420" alt="监护仪 · 亮色"></a><br>
+      <sub><b>监护仪 · 亮色</b> · 白底细线卡片、青色描边、等宽数字</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-dark.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-dark.png" width="420" alt="监护仪 · 暗色"></a><br>
+      <sub><b>监护仪 · 暗色</b> · 深色仪表盘，体征卡内画正常带与当前值游标</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-light.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-light.png" width="420" alt="暖纸手账 · 亮色"></a><br>
+      <sub><b>暖纸手账 · 亮色</b> · 米色纸、圆角卡片、01–05 编号小节</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-dark.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-dark.png" width="420" alt="暖纸手账 · 暗色"></a><br>
+      <sub><b>暖纸手账 · 暗色</b> · 深褐纸配同一套圆角卡片，夜里看不刺眼</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>上面六张是「麦麦此刻的身体」页的同一份数据；四页共用同一套皮肤变量，点开看原尺寸。
+「旧版手环」直接沿用宿主配色，不单独截图。皮肤的取值、明暗跟随与图表配色见
+<a href="docs/WebUI页面说明.md">WebUI 页面说明 §0.1</a>。</sub></p>
 
 
 ---
@@ -168,7 +210,17 @@
   <img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-v2.png" width="520" alt="麦麦身体-健康手环卡片">
 </p>
 
-<p align="center"><sub>在会话里发 <code>/body</code>，她回的就是这张卡片：左边六个体征格子，右边大钟与天气，下面体感条、消化与睡眠，最底部是月经周期；健康 / 睡眠 / 月经各有一个进度环。</sub></p>
+<p align="center"><sub>在会话里发 <code>/body</code>，她回的就是这张卡片（旧版手环版式）：左边六个体征格子，右边大钟与天气，下面体感条、消化与睡眠，最底部是月经周期；健康 / 睡眠 / 月经各有一个进度环。</sub></p>
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-poster.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-poster.png" width="270" alt="大字报卡片"></a>&nbsp;
+  <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-monitor.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-monitor.png" width="270" alt="监护仪卡片"></a>&nbsp;
+  <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-journal.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-journal.png" width="270" alt="暖纸手账卡片"></a>
+</p>
+
+<p align="center"><sub>同一份状态的另外三种出图：<b>大字报</b>（纸白墨黑、六项体征逐行）/ <b>监护仪</b>（深色仪表盘、ECG 示意 + 游标）/
+<b>暖纸手账</b>（米色纸、圆角卡片、编号小节）。三种新风格配色固定，不吃 <code>[card] theme</code>；
+「紧凑」是整张按比例缩小，不重排。风格与网页共用 <code>[ui] style</code>。</sub></p>
 
 `body_eat` 只在「允许聊天喂食」开启时进常驻工具表。关掉这一项，它会被降为 deferred（模型需要
 `tool_search` 才能发现，参数说明也不再占每次请求的上下文）——省下约 250 token/次，且不影响任何
@@ -202,19 +254,20 @@
 
 ---
 
-## 七、和日程插件联动（麦生活 / 麦织，可选）
+## 七、和日程插件联动（麦生活 / 麦织 / 新日程插件，可选）
 
-装了 **麦生活**（`maibot-community.mai-life`）或 **麦织**（`ilworkcn.maiweave`）任意一个，
-都可以让身体跟着它真实的日程走。两者互不兼容，装哪个就把「日程引擎」填成哪个。
+装了 **麦生活**（`maibot-community.mai-life`）、**麦织**（`ilworkcn.maiweave`）或
+**一个尚未发布的日程插件**任意一个，都可以让身体跟着它真实的日程走。三者互不兼容，
+装哪个就把「日程引擎」填成哪个（留 `auto` 会自己认，优先级 麦生活 → 麦织 → 新日程插件）。
 **默认关闭**，不装也完全能用。
 
 | 开关 | 效果 |
 | --- | --- |
-| 日程引擎 | **麦织填 `weave`，麦生活填 `life`**。填错则联动一直失败、身体退回独立运行。 |
+| 日程引擎 | **麦织填 `weave`，麦生活填 `life`，新日程插件填 `student`**，或留 `auto` 让它自己认。填错则联动一直失败、身体退回独立运行。 |
 | 同步作息 | 跟着日程的睡/醒走；关掉就只按内置昼夜节律。 |
 | 同步三餐 | 打开后三餐时刻和餐段由日程定；日程摘要里点名的食物会被识别写入。同一顿饭只触发一次，跨重启不重复。 |
 | 体征注入对话 | 宿主请求模型前，把当前生理状态压成一句「【你此刻的身体】…」拼进系统消息。**只在有异常项时才注入**，全都正常时不花 token。v1.4.1 起**回复侧也会收到一句身体自述**（不含心率血压血糖），私聊默认开、群聊默认关。 |
-| 时钟对齐 | 拿日程的钟点校正仿真时间。**仅麦生活**。 |
+| 时钟对齐 | 拿日程的钟点校正仿真时间。**麦生活与新日程插件**（麦织没有环境快照接口）。 |
 | 病危时通知麦生活 | 住院或首次濒危时交给它一条主动联系的由头。**仅麦生活**。 |
 
 **麦生活是半双向**：可以读也可以写，但是只能写入基本状态。
@@ -242,6 +295,26 @@
 
 三条底线：只走对方公开接口；对方没开/版本不对/超时一律静默降级、不报错；状态拉取在独立
 后台循环里，不进仿真步进，网络抖动不会让生理量跳一格。
+
+**联动不通先看这个文件**：`data/plugins/maibot-body-emulator/link.json`。它每次联动都写一份，
+里面 `provider` / `plugin_id` 是实际连上的引擎，`ok` 是这次有没有拿到数据，`last_error` 是错误原文，
+`provider_hollow` 是被跳过的「应答了但没内容」的候选（例如装了麦生活却没开生活引擎）。
+`auto` 只在对方**给出实质内容**时才算接通 —— 光应答不算。
+
+### 新日程插件（尚未发布）怎么接
+
+第三个日程来源，与麦生活/麦织并列，同样只走公开接口、一律降级。
+
+现状要说清楚，免得以为是坏了：**它还没发布，也还没有对外只读接口**，所以
+
+- 把「日程引擎」填 `student` 后，本插件每 5 分钟重试一次 `get_life_state`。对方没实现时
+  拉不到数据，作息按内置昼夜节律走，面板顶部如实显示「取不到状态」，**不伪造接上了**。
+- 对方一旦实现（字段契约见 [只读状态 API](docs/只读状态API.md) 第 17 节），**本插件不用改**
+  就能自动接上，三餐与运动也走同一套摘要解析。
+
+反方向——「她此刻什么感觉」——已经备好了，见下一节：`body_sensation` 一次给出
+精力 / 饱腹 / 水分 / 压力 / 疼痛 / 心境 / 欣快 / 烦躁，外加**是否生病**与**是否生理期**；
+她吃了什么、去跑了步，用 `log_meal` / `log_exercise` 写回来；情绪用 `apply_emotion`。
 
 ---
 
@@ -340,8 +413,11 @@ v1.4.0 新增四段，**默认全开**，各有独立开关：
 
 ## 十三、给其他插件的公开 API
 
-对外提供 7 个接口：`drunk_snapshot` / `log_drink` / `log_meal` / `get_state` / `get_clock` /
-`list_foods` / `adjust_mood`，供厨房、醉酒等插件调用。签名、返回结构与单位契约见
+对外提供 11 个接口：`drunk_snapshot` / `log_drink` / `log_meal` / `get_state` / `get_clock` /
+`list_foods` / `adjust_mood`，以及 v1.5.0 新增的 `body_sensation`（八项体感 + 睡眠债 + 生病 +
+生理期）/ `apply_emotion`（情绪写入，预留通道）/ `log_exercise`（运动写入）/
+`report_environment`（室内外写入），供厨房、醉酒、日程与情绪类
+插件调用。签名、返回结构与单位契约见
 **[只读状态 API](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/只读状态API.md)**。
 
 ---
@@ -377,6 +453,7 @@ v1.3.1 的常数校核见 **[文献校核](https://github.com/ShuangziG/maibot-b
 | [更新报告 v1.3.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.3.1.md) | 本版的改动、验证与边界 |
 | [更新报告 v1.4.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.4.0.md) | 血液/免疫/营养/习惯的机制、30 天验证与"哪些是估算" |
 | [更新报告 v1.4.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.4.1.md) | 时间线页改版、按夜留档与周/月/年统计的口径与验证 |
+| [更新报告 v1.5.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.5.0.md) | 四套皮肤、明暗跟随与三种 `/body` 卡片的做法与验证 |
 | [极端测试 v1.4.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/极端测试_v1.4.0.md) | 大失血 / 大量饮酒 / 急救闭环 / 多重应激四组场景与曲线 |
 | [酸碱与运动通气依据](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/酸碱与运动通气依据.md) | 为什么这样算（原理推导，普通使用不需要看） |
 | [参考文献](https://github.com/ShuangziG/maibot-body-emulator/blob/main/REFERENCES.md) | 实际查阅过的文献与取用内容 |

@@ -64,7 +64,12 @@
     box.className = 'lb-linkbar';
     // v1.3.2：l.provider 现在是「实际生效的引擎」，不再等于配置里那行字。
     // 配置写 weave 但实际连麦生活时，这里照样显示麦生活，不再骗人。
-    var linkName = (l.provider === 'weave') ? '麦织' : '麦生活';
+    //
+    // v1.5.0：以前这里是「不是 weave 就麦生活」，于是 provider=student 被标成
+    // 「麦生活」——数据是对的、名字是错的，最误导人（现场就是拿这个当「没连上」）。
+    // 改成映射表 + 兜底：再加引擎也不会悄悄落到「麦生活」上。
+    var LINK_NAMES = { life: '麦生活', weave: '麦织', student: '新日程插件' };
+    var linkName = LINK_NAMES[l.provider] || (l.provider || '日程插件');
     // 自动识别时标注来源，便于一眼分辨「自动探到的」与「手填的」。
     var provTag = '';
     if (l.provider_auto) {
@@ -95,6 +100,12 @@
     if (l.inject_state) bits.push('状态注入');
     if (l.share_state) bits.push('主动分享');
     if (l.feeding) bits.push('可喂食');
+    // 自动探测时被跳过的「应答了但没内容」的候选：不写出来，用户只会奇怪
+    // 「明明装了麦生活，怎么连的是别人」。
+    if (l.provider_hollow) {
+      var hollowName = LINK_NAMES[String(l.provider_hollow).split(':')[0]] || l.provider_hollow;
+      bits.push('跳过空壳·' + hollowName);
+    }
     text.textContent = '已联动' + linkName + provTag + ' · ' + (l.summary || l.phase || '状态同步中');
     meta.textContent = bits.join('　');
   }

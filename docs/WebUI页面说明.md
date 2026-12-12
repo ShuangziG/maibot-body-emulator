@@ -1,4 +1,4 @@
-# WebUI 页面说明（v1.4.1）
+# WebUI 页面说明（v1.5.0）
 
 插件在宿主 WebUI 里提供 **4 个页面**。本文件逐页说明：放在哪、读哪些查询、有哪些区块、
 每个区块里的每一项是什么、怎么交互、数据从哪来。
@@ -32,6 +32,59 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 
 宿主的查询有两条硬约束，页面按此实现：单次响应不超过 **20000 个 JSON 元素**；
 同一时刻最多 **2 个 pending 请求**，所以四页都用串行队列依次发起查询。
+
+### 0.1 四种皮肤 × 明暗（v1.5.0）
+
+外观由 `[ui] style` 一项决定，四套皮肤各有亮、暗两版：
+
+| `[ui] style` | 内部键 | 变量来源 | 观感 |
+|---|---|---|---|
+| `大字报`（默认） | `poster` | 自带 | 纸白 / 墨黑 / 红三色，巨型时钟，特粗分隔线；图表同色序列靠虚线区分 |
+| `监护仪` | `monitor` | 自带 | 深色仪表盘，等宽数字，体征卡带正常带游标 |
+| `暖纸手账` | `journal` | 自带 | 米色纸，圆角卡片，01–05 编号小节 |
+| `旧版手环` | `band` | 宿主 `--maibot-*` | 1.4.x 的原样外观，完全跟随宿主主题 |
+
+**明暗不单独配置**，跟随宿主：宿主切主题时给 `<html>` 加 `.dark` 并推 `maibot:context`，
+插件把皮肤与明暗落到 `.lb-root` 的 `data-skin` / `data-theme` 上，CSS 两套变量各写一份。
+换皮肤**不重排 DOM**，只换变量与图表配色，所以四个页面共用同一套结构。
+
+下面六张是同一天、同一份数据的三套皮肤 × 明暗对照（点击看原尺寸）：
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-light.png"><img src="images/webui-poster-light.png" width="440" alt="大字报 · 亮色"></a><br>
+      <sub><b>大字报 · 亮色</b> · 纸白底、黑体巨钟、特粗分隔线，体征 2×4 网格，异常项标红</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-dark.png"><img src="images/webui-poster-dark.png" width="440" alt="大字报 · 暗色"></a><br>
+      <sub><b>大字报 · 暗色</b> · 同一版式反相：黑底白字，红色仍只留给异常与图表</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-light.png"><img src="images/webui-monitor-light.png" width="440" alt="监护仪 · 亮色"></a><br>
+      <sub><b>监护仪 · 亮色</b> · 白底细线卡片、青色描边、等宽数字，像白天病房的监护屏</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-dark.png"><img src="images/webui-monitor-dark.png" width="440" alt="监护仪 · 暗色"></a><br>
+      <sub><b>监护仪 · 暗色</b> · 深色仪表盘，体征卡内画正常带与当前值游标</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-light.png"><img src="images/webui-journal-light.png" width="440" alt="暖纸手账 · 亮色"></a><br>
+      <sub><b>暖纸手账 · 亮色</b> · 米色纸、圆角卡片、01–05 编号小节，体征三列平铺</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-dark.png"><img src="images/webui-journal-dark.png" width="440" alt="暖纸手账 · 暗色"></a><br>
+      <sub><b>暖纸手账 · 暗色</b> · 深褐纸配同一套圆角卡片，夜间看不刺眼</sub>
+    </td>
+  </tr>
+</table>
+
+*图 0-1 … 图 0-6 · 三套皮肤 × 亮 / 暗。四页共用同一套皮肤变量；「旧版手环」不吃这些变量、
+直接沿用宿主配色，故不单独截图。*
 
 ---
 
@@ -254,23 +307,72 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
   不会让整页报错。
 - **查询预算**：单次响应控制在 20000 元素以内（`webui_history` 会按预算降采样）；
   页面用串行队列发起查询，避免撞上宿主「最多 2 个 pending」的限制。
-- **主题**：颜色全部取宿主 CSS 变量（`--lb-*`、`--series-*`、`--status-*`），
-  亮/暗皮肤自动适配，页面里没有硬编码的固定背景色。
+- **皮肤与明暗**：`[ui] style` 四套皮肤（大字报 / 监护仪 / 暖纸手账 / 旧版手环），
+  明暗跟随宿主（`<html>.dark` 与 `maibot:context` 两种信号都认），对照图见 **§0.1**。
+  三套新皮肤自带配色，旧版手环整套吃宿主 `--maibot-*`。根节点的 `color` / `background`
+  用 `!important` 压住宿主 `.maibot-page`（两者同为单类选择器，否则暗色宿主下文字会被染成白字）。
+  `webui/_skin_js.html` 在页面 js **之前**做四件事：给 `.lb-root` 与 `<html>` 挂 `data-skin` / `data-theme`；
+  把页面 js 里写死的 canvas 十六进制色换成当前皮肤的 `--series-*`（大字报再按序列加虚线）；
+  把顶栏 `#hdr-theme` 改写成「皮肤 · 风格 · 明暗」并用 `MutationObserver` 顶住页面回写；
+  皮肤或明暗真的变了才派一次带 `__lbSynthetic` 的 `maibot:context` 触发重绘（它自己的监听会忽略该事件，不会自激）。
 - **不联网**：页面内没有任何外链字体、图标或图片；所有图形都是内联 SVG 或 canvas。
 
 ---
 
-相关文档：`配置指南.md`（配置项）、`更新报告_v1.4.1.md`（本版改动）、`../README.md`（功能与口径）。
+相关文档：`配置指南.md`（配置项）、`更新报告_v1.5.0.md`（本版改动）、`../README.md`（功能与口径）。
 ---
 
-## 7. 附：会话里的健康手环卡片
+## 7. 附：会话里的 `/body` 卡片
 
 上面四个是 WebUI 页面；`/body` 在聊天里发出的是另一张图。它和页面读同一份 `BodyState`，
-只是排版更像手环 App：左边六个体征格子，右上大钟与天气，下面体感条、消化与睡眠，最底部是月经周期。
+版式同样由 `[ui] style` 决定 —— v1.5.0 起四种。
+
+### 7.1 旧版手环（`band`）
+
+1.4.x 的版式，`style = "旧版手环"` 时**原样输出、一字未改**：左边六个体征格子，右上大钟与天气，
+下面体感条、消化与睡眠，最底部月经周期。配色与尺寸仍在 `[card]` 段：`theme`（深色 / 浅色）、
+`size`（标准 / 紧凑）、`show_weather`。
 
 <img src="images/body-card-v2.png" width="460" alt="麦麦身体-健康手环卡片">
 
-*图 5 · 会话里 `/body` 的成品。三个进度环分别是健康（按分档变色）、睡眠（紫色，满环=睡够 8 小时）、
-月经（四段相位）。配色与尺寸在插件的 `[card]` 段里改：`theme` / `size` / `show_weather`。*
+*图 5 · 会话里 `/body` 的旧版手环版式。三个进度环分别是健康（按分档变色）、
+睡眠（紫色，满环 = 睡够 8 小时）、月经（四段相位）。*
+
+### 7.2 三种新风格（`poster` / `monitor` / `journal`）
+
+三套新风格是**独立渲染器**（`body/card_poster.py` / `card_monitor.py` / `card_journal.py`），
+取值层共用 `body/card_common.py`：只读快照、缺字段降级、不引任何外部资源；
+卡片 CSS 全部内联在文档里，所以脱离宿主也能渲染成图。
+
+| `[ui] style` | 内部键 | 卡片尺寸（标准 / 紧凑，宽×高） | 版式 |
+|---|---|---|---|
+| `大字报` | `poster` | 900×1800 / 780×1570 | 纸白墨黑，超大时钟，体征「六项实时」逐行，异常红字 |
+| `监护仪` | `monitor` | 900×1420 / 780×1240 | 深色仪表盘，ECG 示意波形，体征带正常带游标 |
+| `暖纸手账` | `journal` | 900×1360 / 780×1190 | 米色纸，01–05 编号小节，体征分三列卡片 |
+
+（旧版手环是 900×1200，紧凑 780×980。）
+
+三套配色**固定**，`[card] theme` 只对旧版手环生效；`[card] size` 仍会切紧凑版
+（新风格靠 CSS `zoom` 缩到 780 宽，版式不重排）。`[ui] style` 写错或留空一律按 `大字报`。
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-poster.png"><img src="images/body-card-poster.png" width="300" alt="大字报卡片"></a><br>
+      <sub><b>大字报</b> · 纸白墨黑，六项体征逐行，体感条带 0–100 游标</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-monitor.png"><img src="images/body-card-monitor.png" width="300" alt="监护仪卡片"></a><br>
+      <sub><b>监护仪</b> · 深色仪表盘，ECG 示意 + 六项体征游标</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/body-card-journal.png"><img src="images/body-card-journal.png" width="300" alt="暖纸手账卡片"></a><br>
+      <sub><b>暖纸手账</b> · 米色纸、圆角卡片、编号小节</sub>
+    </td>
+  </tr>
+</table>
+
+*图 6–8 · 三种新风格的 `/body` 成品（大字报 / 监护仪 / 暖纸手账）。与网页版不同，
+卡片是固定配色，不随宿主明暗切换。*
 
 密级说明：卡片是**快照**，只读状态、不推进仿真；渲染失败会退回文字版 `describe()`。
