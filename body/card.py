@@ -12,8 +12,9 @@
 下面依次是体感条、消化与睡眠、健康分，月经周期启用时再追加一段。
 
 2026-12-12：新增三种可选风格（poster / monitor / journal），
-由配置 [ui] style 决定；本文件里的原版式保留为 band，一字未改。
-三种新风格各有固定配色（忽略 theme），compact 时整张卡片用 CSS zoom 缩小。
+2026-12-13 修订：风格改由配置 [card] style 决定（[ui] 段已删除），
+本文件里的原版式保留为 band；四种风格各有固定配色，只剩 band 仍吃 theme 参数
+（默认 dark），compact 时整张卡片用 CSS zoom 缩小。
 """
 
 from __future__ import annotations
