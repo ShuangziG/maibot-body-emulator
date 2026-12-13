@@ -61,8 +61,6 @@ from .config import (
     size_token,
     style_normalize,
     style_token,
-    theme_normalize,
-    theme_token,
 )
 from .link import INDOOR_TTL, LifeLink, style_for_exercise
 
@@ -534,29 +532,41 @@ class LifeBodyPlugin(MaiBotPlugin):
     def normalize_plugin_config(self, config: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         """Runner 在配置落盘/注入前调用的归一化钩子。
 
-        把旧版本的英文枚举值（poster / monitor / journal / band、dark / light、
-        large / compact）翻成 v1.5.0 起的中文枚举，这样升级迁移写回的
-        config.toml 直接是干净的中文值，配置页下拉框的当前选中不会落空。
-        认不出的值由 *_normalize 回落默认，与字段校验器的行为一致。
+        做两件事，写回的都是干净的中文枚举，配置页下拉框的当前选中不会落空：
+
+          1. 把 [ui] style 搬进 [card] style，然后删掉整段 [ui]
+             （1.5.0 修订：网页不再吃风格，风格只归 /body 卡片）；
+          2. 删掉 [card] theme（每种卡片风格自带配色），
+             并把 poster / monitor / journal / band、large / compact
+             这些旧英文值翻成中文。
         """
 
         changed = False
-        ui = config.get("ui")
-        if isinstance(ui, dict):
-            new_style = style_normalize(ui.get("style"))
-            if ui.get("style") != new_style:
-                ui["style"] = new_style
-                changed = True
+        ui = config.pop("ui", None)
+        if ui is not None:
+            changed = True
         card = config.get("card")
-        if isinstance(card, dict):
-            new_theme = theme_normalize(card.get("theme"))
-            if card.get("theme") != new_theme:
-                card["theme"] = new_theme
+        if not isinstance(card, dict):
+            card = {}
+        if isinstance(ui, dict):
+            style = ui.get("style")
+            if style and not card.get("style"):
+                card["style"] = style
+        if "theme" in card:
+            card.pop("theme")
+            changed = True
+        if "style" in card:
+            new_style = style_normalize(card.get("style"))
+            if card.get("style") != new_style:
+                card["style"] = new_style
                 changed = True
+        if "size" in card:
             new_size = size_normalize(card.get("size"))
             if card.get("size") != new_size:
                 card["size"] = new_size
                 changed = True
+        if card:
+            config["card"] = card
         return config, changed
 
     def __init__(self) -> None:
@@ -2034,18 +2044,6 @@ class LifeBodyPlugin(MaiBotPlugin):
             })
         self._get_logger().debug("住院静默，忽略消息：%s", why)
         return {"action": "abort", "modified_kwargs": {"message": message} if message is not None else {}}
-
-    @API(name="webui_ui", description="界面外观：当前选中的风格（卡片与网页共用）", version="1", public=False)
-    async def webui_ui(self, **kwargs: Any) -> dict[str, Any]:
-        """返回当前界面风格，供网页在启动时切皮肤。
-
-        风格只有一个来源 —— 配置里的 [ui] style。网页与 /body 卡片共用它，
-        所以这里不做任何「按页面不同」的分支。取值非法时由前端兜底成 poster。
-        """
-
-        del kwargs
-        ui_cfg = getattr(self.config, "ui", None)
-        return {"style": style_token(getattr(ui_cfg, "style", "大字报"))}
 
     @API(name="webui_now", description="麦麦此刻的身体状态：体征、体感、胃内容物与今日行为计数", version="1", public=False)
     async def webui_now(self, **kwargs: Any) -> dict[str, Any]:
@@ -4408,11 +4406,11 @@ class LifeBodyPlugin(MaiBotPlugin):
         if not stream_id:
             return False
         card_cfg = getattr(self.config, "card", None)
-        theme = theme_token(getattr(card_cfg, "theme", "深色"))
+        # 风格只有一处来源： [card] style。每种风格自带配色，
+        # 所以这里不再有 theme —— 旧手环版式固定吃深色那套 palette。
+        style = style_token(getattr(card_cfg, "style", "大字报"))
         size = size_token(getattr(card_cfg, "size", "标准"))
         show_weather = bool(getattr(card_cfg, "show_weather", True))
-        ui_cfg = getattr(self.config, "ui", None)
-        style = style_token(getattr(ui_cfg, "style", "大字报"))
         total_h = float(self._s.t) / H2S + float(getattr(self._engine, "clock_offset", 0.0) or 0.0)
         day_no = total_h / 24.0 + 1.0
         date_text = weekday_text = ""
@@ -4426,7 +4424,6 @@ class LifeBodyPlugin(MaiBotPlugin):
             html_text = build_html(
                 self._s,
                 cycle_enabled=bool(getattr(self.config.cycle, "enabled", False)),
-                theme=theme,
                 size=size,
                 day_no=day_no,
                 date_text=date_text,
