@@ -6,10 +6,11 @@
 
 ## 给其他插件的公开 API
 
-> 生理真值只在这里，表达交给下游插件。下面**十个**接口都是 `@API(public=True)`，
+> 生理真值只在这里，表达交给下游插件。下面**十四个**接口都是 `@API(public=True)`，
 > 别的插件用 `api.call("<插件ID>.drunk_snapshot", ...)` 调用。
 > 16.1~16.7 是给功能性下游（厨房、醉酒）的；16.8~16.11 是 v1.5.0 新增、给日程与情绪类
 > 插件（日程与情绪类）的「体感出口（含睡眠债）+ 三个写入通道（情绪 / 运动 / 室内外）」。
+> 16.12~16.14 是 v1.5.0 新增的药品用药联动（学生插件吃药管线，见 `request_medication`）。
 
 ### 16.1 `drunk_snapshot()` — 只读
 
@@ -347,10 +348,68 @@ report_environment(indoor="室内")      # 字符串也收
  "declared_ttl_s": 1800.0}
 ```
 
-### 16.12 契约
+### 16.12 `request_medication(severity, scene="school", note="", request_id="")` — 写入（v1.5.0）
+
+生病申请用药的入口（学生插件吃药联动的接口一）。**开不开、开什么药由身体决定**；
+开出后身体会自动回调学生插件的 `set_medication` 下医嘱 —— 决定不通过返回值生效。
+
+```python
+request_medication(severity=0.42, scene="school", note="有点发烧，去医务室拿了药",
+                   source="shuangziG.mai-student", request_id="w88347...:ask")
+```
+
+- **没病不开药**：身体判定没有活动性感染时返回 `accepted: false`（诊断必定正确）。
+- **不多开**：已有在执行的医嘱时返回 `accepted: false`。
+- **两条路线**（`[pharma] self_med_ratio` 控制比例，默认 0.5）：
+  - `route: "hospital"` —— 诊断正确、对症、疗程按病情给足（病毒 3~5 天 / 细菌 5~7 天）、
+    医保后自付很低；熟练度 +0.5；
+  - `route: "self"` —— 按「久病成医」熟练度掷骰子（min(熟练度, 95%)），
+    找对 +1%、找错 +0.5%；**找错时买到的药不对症、无疗效**（照样会下医嘱、照样会被吃掉）。
+- 返回 `{"ok": true, "accepted": true, "route": "hospital", "correct": true, "drugs": [...],
+  "until": "2026-12-20", "course_days": 4, "cost_yuan": 12.5, "prescribed": true, ...}`；
+  `prescribed` 表示学生插件医嘱是否下达成功（对方不在线时为 `false`，本侧记账不受影响）。
+
+### 16.13 `log_medication(items, stopped=False, note="", request_id="")` — 写入（v1.5.0）
+
+她吃了一剂药（接口三）。每剂进药代动力学：先进胃肠道隔室、按吸收半衰期入血浆、
+按消除半衰期衰减；对症退热、对因清除由此起效。
+
+```python
+log_medication(items=["退烧药"], stopped=False, note="饭后把退烧药吃了",
+               source="shuangziG.mai-student", request_id="w88347...:med")
+```
+
+- 药名收目录名 / 别名 / 包含（"阿莫西林胶囊" 认得出阿莫西林）；认不出列进 `unknown`，不报错。
+- `stopped: true` 会清掉身体侧的当前医嘱记账（学生侧 `until` 到期自动停药后同步用）。
+- **疗效硬规则**：抗病毒药只对病毒性感染有效、抗生素只对细菌性感染有效、
+  解热镇痛只压症状不改变病程；错药无疗效也无额外伤害（不做毒性建模）。
+
+### 16.14 `medication_snapshot()` — 只读（v1.5.0）
+
+当前血药浓度（胃肠道 / 血浆隔室）、正在起效的疗效，以及「久病成医」特质面板。
+
+```json
+{
+  "ok": true, "version": 1,
+  "gut": [{"id": "paracetamol", "name": "对乙酰氨基酚", "class_name": "解热镇痛药", "amount": 0.31}],
+  "plasma": [{"id": "paracetamol", "name": "对乙酰氨基酚", "amount": 0.72}],
+  "effects": {"relief_fever": 0.81, "relief_sick": 0.26, "kill": 0.0, "clearance": 1.0},
+  "trait": {"name": "久病成医", "proficiency": 76.5, "success_rate_pct": 76.5,
+            "cap_pct": 95.0, "self_ok": 1, "self_bad": 0, "doctor": 1},
+  "order": {"route": "hospital", "until": "2026-12-16", "course_days": 4.0}
+}
+```
+
+- `trait.proficiency` 是**长期特质**，随存档持久：初始 75（找对率 75%），找对 +1、
+  找错或医院开药 +0.5，上限 100；自购成功率另封顶 95%（`cap_pct`）。
+- `effects.clearance` 是药物的持久清除系数（感染负荷剩余比例，1 = 没清掉），
+  对症治疗期间持续下降，感染结束自动复位。
+
+### 16.15 契约
 
 1. **单位固定**：`bac` = g/L，`chyme_alcohol` = g，`volume_ml` = mL，`world_t` = 秒（float，单调递增）。
-2. **幂等**：`log_drink` / `log_meal` / `apply_emotion` / `log_exercise` / `report_environment`
+2. **幂等**：`log_drink` / `log_meal` / `apply_emotion` / `log_exercise` / `report_environment` /
+   `request_medication` / `log_medication`
    的 `request_id` 重复提交只生效一次，
    第二次返回 `duplicate: true`，且**不再改动身体状态**。
 3. **部分成功**：未知食材不抛错，`unknown` 列出，`ok` 仍为 `true`；
