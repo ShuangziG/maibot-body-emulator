@@ -702,6 +702,38 @@ class ImmuneConfig(PluginConfigBase):
     )
 
 
+class PharmaConfig(PluginConfigBase):
+    """药品与药代动力学（v1.5.0）：常见药、血药浓度一室室模型、医院开药与自购找药。
+
+    疗效硬规则：抗病毒药只对病毒性感染有效、抗生素只对细菌性感染有效；
+    解热镇痛只压症状不改变病程。医院诊断必定正确、开的药必定对症、
+    医保后费用很低、不多开；自己找药按「久病成医」熟练度掷骰子，
+    失败会买错药（不对症、无疗效）。
+    """
+
+    __ui_label__ = "药品用药"
+    __ui_icon__ = "pill"
+    __ui_order__ = 13
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "启用药物系统：常见药目录、血药浓度（吸收-消除）、对症退热与"
+            "对因清除、医院开药与自购找药（久病成医）"
+        ),
+        json_schema_extra={"label": "启用药品用药", "group": "基本", "order": 0},
+    )
+    self_med_ratio: float = Field(
+        default=0.50,
+        description=(
+            "生病申请用药时选择「自己找药（药店自购）」的比例（0~1），"
+            "其余去医院。医院必定对症；自购按久病成医熟练度掷骰子，"
+            "可能买错药"
+        ),
+        json_schema_extra={"label": "自购找药比例", "group": "用药行为", "order": 0},
+    )
+
+
 class NutritionConfig(PluginConfigBase):
     """膳食营养结构（v1.4.0）：供能比、膳食纤维、钾钙铁维C、膳食质量分。
 
@@ -861,6 +893,7 @@ class LifeBodyConfig(PluginConfigBase):
     # v1.4.0 新增四段（血液/免疫/膳食营养/生活习惯），默认全开
     blood: BloodConfig = Field(default_factory=BloodConfig)
     immune: ImmuneConfig = Field(default_factory=ImmuneConfig)
+    pharma: PharmaConfig = Field(default_factory=PharmaConfig)
     nutrition: NutritionConfig = Field(default_factory=NutritionConfig)
     habits: HabitsConfig = Field(default_factory=HabitsConfig)
     card: CardConfig = Field(default_factory=CardConfig)

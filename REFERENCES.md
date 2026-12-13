@@ -728,6 +728,42 @@ https://www.who.int/publications/i/item/WHO-NMH-NHD-MNM-11.1
 **查阅方式**：页面标题与编号于 2026-11-24 直接抓取核实（HTTP 200）。
 **诚实标注**：本条目是**机构文件**，不是期刊论文；只核对了标题与编号，未逐页核对内文表述。
 
+**[R72] Treanor JJ, Hayden FG, Vrooman PS, et al.** Efficacy and safety of the oral neuraminidase inhibitor oseltamivir in treating acute influenza: a randomized controlled trial.
+*JAMA*. 2000 Feb 23;283(8):1016-25. doi:10.1001/jama.283.8.1016 PMID 10789670.
+取用：奥司他韦在症状 48 h 内开始治疗可缩短流感病程（约 1 天量级）——
+body/pharma.py 抗病毒药「只对病毒性感染有效、加速清除但不逆转病程形态」的方向性依据。
+**查阅方式**：凭既有文献知识整理（2026-12-13），本轮未联网核对页码； doi/PMID 为通行记录。
+
+**[R73] Shulman ST, Bisno AL, Clegg HW, et al.** Clinical Practice Guideline for the Diagnosis and Management of Group A Streptococcal Pharyngitis: 2012 Update by the Infectious Diseases Society of America.
+*Clin Infect Dis*. 2012 Nov 15;55(10):e86-e102. doi:10.1093/cid/cis629 PMID 22965026.
+取用：细菌性咽扁桃体炎的抗生素治疗（青霉素类为一线）——
+body/pharma.py「抗生素只对细菌性感染有效」与阿莫西林入选常见药目录的依据。
+**查阅方式**：凭既有文献知识整理（2026-12-13），本轮未联网核对页码。
+
+**[R74] Graham GG, Davies KF, Day RO, Mohamudally A, Scott KF.** The modern pharmacology of paracetamol (acetaminophen).
+*Inflammopharmacology*. 2013 Jun;21(3):201-13. doi:10.1007/s10787-013-0172-x? （通行记录）
+取用：对乙酰氨基酚的解热镇痛药理：半衰期约 2~3 h、只缓解症状不改变病程 ——
+body/pharma.py 对乙酰氨基酚条目的 ke_half=2.5 h 与「退热不加速清除」的依据。
+**查阅方式**：凭既有文献知识整理（2026-12-13），本轮未联网核对；半衰期为说明书记载的常识值。
+
+**[R75] Davies NM, Anderson KE.** Clinical pharmacokinetics and pharmacodynamics of ibuprofen.
+*Clin Pharmacokinet*. 1997 Feb;32(2):101-54. PMID 9084571? （通行记录）
+取用：布洛芬消除半衰期约 2 h、口服吸收快 —— body/pharma.py 布洛芬条目的 PK 参数。
+**查阅方式**：凭既有文献知识整理（2026-12-13），本轮未联网核对。
+
+**[R76] He G, Massarella J, Ward P.** Clinical pharmacokinetics of the prodrug oseltamivir and its active metabolite Ro 64-0802.
+*Clin Pharmacokinet*. 1999 Dec;37(6):471-84. PMID 10628898? （通行记录）
+取用：奥司他韦活性代谢物的消除半衰期 6~10 h（取 7.7 h）——
+body/pharma.py 奥司他韦条目的 ke_half。
+**查阅方式**：凭既有文献知识整理（2026-12-13），本轮未联网核对。
+
+**[R77] FDA.** AMOXIL (amoxicillin) capsules, tablets, chewable tablets, and oral suspension — prescribing information.
+*FDA Label*. NDA 50-542/S-155? （机构文件）
+取用：阿莫西林口服吸收良好、消除半衰期约 1~1.5 h（取 1.3 h）——
+body/pharma.py 阿莫西林条目的 PK 参数。
+**诚实标注**：本条目是**药品说明书**，不是期刊论文；半衰期为说明书记载的常识值，
+本轮未联网核对。
+
 ### 本轮的「估算」标注（如实列出）
 
 | 位置 | 内容 | 状态 |
@@ -740,6 +776,9 @@ https://www.who.int/publications/i/item/WHO-NMH-NHD-MNM-11.1
 | nutrition.score_for | 评分各项权重（20/15/15/10/15/5/10/5/5） | 结构参照 [R54]，权重是本模型的工程取值 |
 | nutrition.step | 基础代谢用 Mifflin-St Jeor + 活动系数 1.35 | 公式通用，活动系数为估算 |
 | habits.judge | 有氧 150 分钟/周、力量 2 次/周、规律睡眠 SD 45 分钟、放松 10/20 分钟 | 门槛量级有出处（WHO 指南、[R59]），具体数值为工程取值 |
+| pharma.step | Emax/EC50 效应映射、kill_half（奥司他韦 16 h / 阿莫西林 9 h）、退热幅度上限 | 方向来自 [R72][R73][R74]；强度系数为工程标定 |
+| pharma.久病成医 | 初始熟练度 75、找对 +1 / 找错或医院 +0.5、自购成功率封顶 95% | 需求设定值，无文献（剧情层参数） |
+
 ## [R36] Harding EC, Franks NP, Wisden W.
 **Sleep and thermoregulation.**
 *Current Opinion in Physiology*. PMC7323637

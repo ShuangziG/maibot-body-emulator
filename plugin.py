@@ -29,7 +29,7 @@ from maibot_sdk.types import (
     ToolParamType,
 )
 
-from .body import BodyEngine, BodyState, EventBus, brief, build_html, describe
+from .body import BodyEngine, BodyState, EventBus, Event, brief, build_html, describe
 from .body.history import build_history_payload
 from .body.translate import feeling_bar_pct, feeling_word, tone_word
 from .body.food import (
@@ -55,6 +55,7 @@ from .body import blood as _blood
 from .body import immune as _immune
 from .body import nutrition as _nutrition
 from .body import habits as _habits
+from .body import pharma as _pharma
 from .config import (
     LifeBodyConfig,
     size_normalize,
@@ -586,6 +587,9 @@ class LifeBodyPlugin(MaiBotPlugin):
         self._emotion_seen: deque[str] = deque(maxlen=256)
         self._exercise_seen: deque[str] = deque(maxlen=256)
         self._env_seen: deque[str] = deque(maxlen=256)
+        # v1.5.0：用药接口的幂等键（request_medication / log_medication 各自的
+        # request_id 同走这一个窗口；防的是同一条重试，不是账本）
+        self._med_seen: deque[str] = deque(maxlen=256)
         self._last_step_wall = 0.0
         # 情绪自评（v1.2.5）：上次判定的墙钟时刻，用于防抖
         self._emotion_last_at = 0.0
@@ -728,6 +732,10 @@ class LifeBodyPlugin(MaiBotPlugin):
         if self._engine is not None:
             for key, value in self._rescue_kwargs().items():
                 setattr(self._engine, key, value)
+            # v1.5.0：药品系统开关热更新
+            p_cfg = getattr(self.config, "pharma", None)
+            if p_cfg is not None:
+                self._engine.pharma_enabled = bool(getattr(p_cfg, "enabled", True))
 
         # 联动总开关热切换：开则起任务，关则停任务并把注入值归零。
         self._sync_link_mode()
@@ -856,6 +864,9 @@ class LifeBodyPlugin(MaiBotPlugin):
             self._engine.height_cm = max(120.0, min(220.0, float(getattr(n_cfg, "height_cm", 162.0))))
             self._engine.reference_weight_kg = max(
                 30.0, min(120.0, float(getattr(n_cfg, "reference_weight_kg", 55.0))))
+        p_cfg = getattr(self.config, "pharma", None)
+        if p_cfg is not None:
+            self._engine.pharma_enabled = bool(getattr(p_cfg, "enabled", True))
         h_cfg = getattr(self.config, "habits", None)
         if h_cfg is not None:
             self._engine.habits_enabled = bool(getattr(h_cfg, "enabled", True))
@@ -2800,6 +2811,23 @@ class LifeBodyPlugin(MaiBotPlugin):
                      row("immunity_days", "感染后抵抗期", "天", 1, g("immunity_days"), None, None, ""),
                  ]},
             ]
+            # v1.5.0：用药面板 —— 血药浓度与当前疗效（有药才出现这个分组）
+            med_rows = []
+            for did, amount in sorted((getattr(s, "drug_plasma", None) or {}).items()):
+                d = _pharma.DRUGS.get(did)
+                if d is None or float(amount or 0.0) <= 0.0:
+                    continue
+                med_rows.append(row("plasma_" + did, d.name, "相对浓度", 3,
+                                    _r(float(amount), 3), None, None, d.note))
+            gut_amt = sum(float(v or 0.0) for v in (getattr(s, "drug_gut", None) or {}).values())
+            med_rows.append(row("drug_gut_total", "胃肠待吸收", "相对剂量", 3,
+                                _r(gut_amt, 3), None, None, ""))
+            med_rows.append(row("drug_relief_fever", "退热缓解", "℃", 2,
+                                g("drug_relief_fever", 2), None, None, "解热镇痛的当前幅度"))
+            med_rows.append(row("drug_kill", "抗病原清除", "0-1", 2,
+                                g("drug_kill", 2), None, None, "对症才 >0（抗病毒/抗生素）"))
+            groups.append({"id": "meds", "title": "用药", "subtitle": "血药浓度与疗效（一室室模型）",
+                           "rows": med_rows})
             notes = []
             if str(getattr(s, "infection_type", "") or ""):
                 notes.append("当前感染：%s / %s" % (
@@ -2811,6 +2839,13 @@ class LifeBodyPlugin(MaiBotPlugin):
                     float(getattr(s, "bleed_done_ml", 0.0) or 0.0)))
             if str(getattr(s, "anemia", "none") or "none") != "none":
                 notes.append("贫血分级：%s" % str(getattr(s, "anemia", "")))
+            # v1.5.0：久病成医（长期特质）
+            notes.append(
+                "久病成医：熟练度 %.0f（自购找对率最高 95%%）· 自购对 %d 次 / 错 %d 次 / 医院开药 %d 次"
+                % (float(getattr(s, "med_proficiency", 75.0)),
+                   int(getattr(s, "med_self_ok", 0) or 0),
+                   int(getattr(s, "med_self_bad", 0) or 0),
+                   int(getattr(s, "med_doctor", 0) or 0)))
             return {
                 "ok": True,
                 "clock": {"time": _clock(s.hour), "day": self._body_sim_day(),
@@ -3713,6 +3748,300 @@ class LifeBodyPlugin(MaiBotPlugin):
             },
             # 声明有效期：过期后身体退回按地点猜（与 link.INDOOR_TTL 同源）
             "declared_ttl_s": float(INDOOR_TTL),
+        }
+
+    # ===== v1.5.0：药品与用药（学生插件吃药联动）=====
+    # 职责划分（对齐《身体插件-对接交接.md》）：学生侧只报症状与执行每一剂；
+    # 开不开药、开什么药、疗效怎么算全部在本插件 —— 走的就是下面三个接口。
+    # 疗效硬规则：抗病毒药只治病毒、抗生素只治细菌；解热镇痛只压症状；
+    # 医院诊断必定正确、开药必定对症、医保后很便宜、不多开；
+    # 自己找药按「久病成医」熟练度掷骰子，找错无疗效。
+
+    _STUDENT_PLUGIN_ID = "shuangziG.mai-student"
+
+    @staticmethod
+    def _clamp01(value: Any) -> float:
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            v = 0.0
+        return max(0.0, min(1.0, v))
+
+    @staticmethod
+    def _drug_display(dids: list[str]) -> str:
+        """药 id 列表 -> 中文药名串。"""
+        return "、".join(_pharma.DRUGS[d].name for d in dids if d in _pharma.DRUGS)
+
+    def _emit_med(self, text: str, severity: str = "notice") -> None:
+        """发一条用药事件进时间线（kind=med）。"""
+        if self._bus is None:
+            return
+        try:
+            self._bus.emit(Event(t=float(getattr(self._s, "t", 0.0) or 0.0),
+                                 kind="med", severity=severity, text=text))
+        except Exception:  # noqa: BLE001 - 事件失败不碰用药主流程
+            pass
+
+    async def _call_student(self, plan: dict[str, Any]) -> bool:
+        """给学生插件下医嘱。安全失败：对方不在线/超时都只记 False。"""
+        caller = getattr(getattr(self.ctx, "api", None), "call", None)
+        if not callable(caller):
+            return False
+        try:
+            result = caller(f"{self._STUDENT_PLUGIN_ID}.set_medication",
+                            version="1", plan=plan)
+            if hasattr(result, "__await__"):
+                result = await result
+            return isinstance(result, dict) and bool(result.get("ok"))
+        except Exception:  # noqa: BLE001 - 跨插件调用不得把异常抛回去
+            return False
+
+    @API(name="request_medication",
+         description="写入：生病申请用药。医院开药（必定对症、不多开）或自购找药（久病成医掷骰子），开出后自动回调学生插件 set_medication 下医嘱",
+         version="1", public=True)
+    async def request_medication(self, severity: float = 0.5, scene: str = "school",
+                                 note: str = "", source: str = "", request_id: str = "",
+                                 **kwargs: Any) -> dict[str, Any]:
+        """收到学生侧的用药申请，决定开不开、开什么。
+
+        硬规则：
+          * 没病不开药（诊断必定正确 —— 医院不会给没病的人开抗生素）；
+          * 有在执行的医嘱不再重复开（医院不会多开）；
+          * 医院路线：诊断正确、对症、疗程按病情给足即止、医保后自付很低，
+            熟练度 +0.5（见医生开药也算学习）；
+          * 自购路线：按熟练度掷骰子（min(熟练度, 95%)），找对 +1.0、
+            找错 +0.5；找错时买到的药**不对症**（抗病毒×细菌 / 抗生素×病毒），
+            无疗效。
+        """
+
+        del kwargs
+        if not self._ready or self._engine is None:
+            return {"ok": False, "version": 1, "error": "身体尚未就绪"}
+
+        rid = str(request_id or "").strip()
+        if rid and rid in self._med_seen:
+            return {"ok": True, "version": 1, "duplicate": True, "request_id": rid}
+        if rid:
+            self._med_seen.append(rid)
+
+        s = self._s
+        p_cfg = getattr(self.config, "pharma", None)
+        if p_cfg is not None and not bool(getattr(p_cfg, "enabled", True)):
+            return {"ok": True, "version": 1, "accepted": False,
+                    "reason": "药品系统未启用", "request_id": rid}
+
+        # ---- 诊断：先确认真的病了（没病不开药）----
+        sick = (float(getattr(s, "infection", 0.0) or 0.0) > 0.03
+                or float(getattr(s, "fever_drive", 0.0) or 0.0) > 0.15)
+        if not sick:
+            return {"ok": True, "version": 1, "accepted": False, "request_id": rid,
+                    "diagnosis": "未见明显异常",
+                    "reason": "检查后没发现需要用药的问题，未开药"}
+
+        # 已有在执行的医嘱：医院不会多开，自购也不会重复买
+        if float(getattr(s, "med_order_until", 0.0) or 0.0) > float(s.t):
+            return {"ok": True, "version": 1, "accepted": False, "request_id": rid,
+                    "reason": "已有在执行的医嘱",
+                    "route": str(getattr(s, "med_order_route", "") or "")}
+
+        sev = self._clamp01(severity)
+        itype = str(getattr(s, "infection_type", "") or "viral")
+        site = str(getattr(s, "infection_site", "") or "")
+        rng = getattr(self._engine, "rng", None)
+
+        # ---- 路由：医院 or 自购 ----
+        ratio = self._clamp01(getattr(p_cfg, "self_med_ratio", 0.5) if p_cfg else 0.5)
+        try:
+            go_self = rng is not None and rng.random() < ratio
+        except Exception:
+            go_self = False
+        route = "self" if go_self else "hospital"
+
+        correct = True
+        if route == "hospital":
+            drugs = _pharma.correct_drugs_for(itype, site, sev)
+        else:
+            correct = _pharma.self_med_attempt(s.med_proficiency, rng)
+            drugs = (_pharma.correct_drugs_for(itype, site, sev) if correct
+                     else [_pharma.wrong_drug_for(itype)])
+
+        # ---- 疗程（医院不多开：按病情给足即止）----
+        if route == "hospital":
+            days = (5 if itype == "bacterial" else 3) + max(0, min(2, int(round(sev * 2.0))))
+        else:
+            days = 3
+
+        # ---- 久病成医记账 ----
+        if route == "hospital":
+            s.med_doctor = int(getattr(s, "med_doctor", 0) or 0) + 1
+            s.med_proficiency = min(100.0, float(s.med_proficiency)
+                                    + _pharma.proficiency_gain(False))
+        else:
+            if correct:
+                s.med_self_ok = int(getattr(s, "med_self_ok", 0) or 0) + 1
+                s.med_proficiency = min(100.0, float(s.med_proficiency)
+                                        + _pharma.proficiency_gain(True))
+            else:
+                s.med_self_bad = int(getattr(s, "med_self_bad", 0) or 0) + 1
+                s.med_proficiency = min(100.0, float(s.med_proficiency)
+                                        + _pharma.proficiency_gain(False))
+
+        # ---- 费用：医院有医保，自付很低；药店全自费 ----
+        try:
+            roll = rng.random() if rng is not None else 0.5
+        except Exception:
+            roll = 0.5
+        cost = round(6.0 + 14.0 * roll, 1) if route == "hospital" else round(14.0 + 20.0 * roll, 1)
+
+        # until 含当天照吃：3 天疗程 = 今天起吃到今天+2
+        until = (date.today() + timedelta(days=int(days) - 1)).isoformat()
+        s.med_order_route = route
+        s.med_order_until = float(s.t) + days * 86400.0
+        s.med_course_days = float(days)
+
+        display = self._drug_display(drugs)
+        where = "医生开了" if route == "hospital" else "在药店买了"
+        self._emit_med("%s%s，先吃 %d 天" % (where, display, days))
+
+        # ---- 下医嘱给学生插件（桥的约定：决定通过 set_medication 生效）----
+        plan = {"drug": display, "anchor": "meal", "until": until,
+                "dosage": "一日三次、饭后", "course_days": int(days),
+                "route": route, "cost_yuan": cost, "note": str(note or "")[:80]}
+        sent = await self._call_student(plan)
+
+        return {
+            "ok": True,
+            "version": 1,
+            "request_id": rid,
+            "accepted": True,
+            "route": route,
+            "correct": bool(correct),
+            "drugs": [_pharma.DRUGS[d].name for d in drugs if d in _pharma.DRUGS],
+            "until": until,
+            "course_days": int(days),
+            "cost_yuan": cost,
+            "prescribed": bool(sent),
+            "proficiency": round(float(s.med_proficiency), 1),
+            "self_med_rate_pct": round(_pharma.self_med_success_rate(s.med_proficiency) * 100.0, 1),
+            "scene": str(scene or "school")[:20],
+            "source": str(source or "")[:60],
+        }
+
+    @API(name="log_medication",
+         description="写入：她吃了一剂药（幂等）。按药代动力学进胃肠道隔室；stopped=True 清除当前医嘱",
+         version="1", public=True)
+    async def log_medication(self, items: Any = None, stopped: bool = False,
+                             note: str = "", source: str = "", request_id: str = "",
+                             **kwargs: Any) -> dict[str, Any]:
+        """每吃一剂报一次。认目录名/别名，认不出的词不报错、列进 unknown。"""
+
+        del kwargs
+        if not self._ready or self._engine is None:
+            return {"ok": False, "version": 1, "error": "身体尚未就绪"}
+
+        rid = str(request_id or "").strip()
+        if rid and rid in self._med_seen:
+            return {"ok": True, "version": 1, "duplicate": True, "request_id": rid}
+        if rid:
+            self._med_seen.append(rid)
+
+        s = self._s
+        if isinstance(items, str):
+            tokens = [x.strip() for x in items.replace("，", ",").split(",") if x.strip()]
+        elif isinstance(items, (list, tuple)):
+            tokens = list(items)
+        else:
+            tokens = []
+        resolved, unknown = _pharma.resolve(tokens)
+
+        taken: list[str] = []
+        for did in resolved:
+            _pharma.dose(s, did, 1.0)
+            taken.append(_pharma.DRUGS[did].name)
+
+        if stopped:
+            # 停药（目前主要是学生侧 until 到期自动清账后的同步信号）
+            s.med_order_route = ""
+            s.med_order_until = 0.0
+            s.med_course_days = 0.0
+
+        if taken:
+            text = "饭后把%s吃了" % "、".join(taken)
+            self._emit_med(text)
+            self._maybe_sample()
+
+        return {
+            "ok": True,
+            "version": 1,
+            "request_id": rid,
+            "accepted": bool(taken),
+            "taken": taken,
+            "unknown": unknown,
+            "stopped": bool(stopped),
+            "note": str(note or "")[:80],
+            "source": str(source or "")[:60],
+        }
+
+    @API(name="medication_snapshot",
+         description="只读：当前血药浓度（胃肠道/血浆隔室）、正在起效的疗效，以及「久病成医」特质面板",
+         version="1", public=True)
+    async def medication_snapshot(self, **kwargs: Any) -> dict[str, Any]:
+        """只读快照：供 WebUI 与对端插件观察用药状态。纯读，不推进仿真。"""
+
+        del kwargs
+        if not self._ready or self._engine is None:
+            return {"ok": False, "version": 1, "error": "身体尚未就绪"}
+        s = self._s
+
+        def drug_row(store: dict, digits: int = 3) -> list[dict[str, Any]]:
+            rows = []
+            for did, amount in sorted((store or {}).items()):
+                d = _pharma.DRUGS.get(did)
+                if d is None:
+                    continue
+                rows.append({
+                    "id": did, "name": d.name, "class": d.cls,
+                    "class_name": _pharma.CLASS_NAMES.get(d.cls, d.cls),
+                    "amount": round(float(amount), digits),
+                    "note": d.note,
+                })
+            return rows
+
+        rate = _pharma.self_med_success_rate(s.med_proficiency)
+        order_until = float(getattr(s, "med_order_until", 0.0) or 0.0)
+        # until 含当天照吃：还剩 N 天（含今天）就写到 今天+N-1
+        days_left = max(0, int(round((order_until - float(s.t)) / 86400.0)) - 1)
+        order_active = order_until > float(s.t)
+        return {
+            "ok": True,
+            "version": 1,
+            "world_t": float(s.t),
+            "wall_t": float(time.time()),
+            "gut": drug_row(getattr(s, "drug_gut", None)),
+            "plasma": drug_row(getattr(s, "drug_plasma", None)),
+            "effects": {
+                "relief_fever": round(float(getattr(s, "drug_relief_fever", 0.0) or 0.0), 2),
+                "relief_sick": round(float(getattr(s, "drug_relief_sick", 0.0) or 0.0), 2),
+                "kill": round(float(getattr(s, "drug_kill", 0.0) or 0.0), 2),
+                "clearance": round(float(getattr(s, "drug_clearance", 1.0) or 1.0), 3),
+            },
+            # 长期特质：久病成医（随存档持久）
+            "trait": {
+                "name": "久病成医",
+                "proficiency": round(float(s.med_proficiency), 1),
+                "success_rate_pct": round(rate * 100.0, 1),
+                "cap_pct": 95.0,
+                "self_ok": int(getattr(s, "med_self_ok", 0) or 0),
+                "self_bad": int(getattr(s, "med_self_bad", 0) or 0),
+                "doctor": int(getattr(s, "med_doctor", 0) or 0),
+                "desc": "长期特质：自己找对一次 +1%，找错或医院开药 +0.5%；"
+                        "熟练度上限 100，自购找对率另封顶 95%",
+            },
+            "order": {
+                "route": str(getattr(s, "med_order_route", "") or ""),
+                "until": str(date.today() + timedelta(days=days_left)) if order_active else "",
+                "course_days": float(getattr(s, "med_course_days", 0.0) or 0.0),
+            },
         }
 
     @staticmethod

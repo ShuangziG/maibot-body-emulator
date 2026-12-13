@@ -19,6 +19,7 @@ from . import endocrine
 # 四者与 endocrine 同构（纯函数推进 state），故 engine 只负责调用顺序。
 from . import blood
 from . import immune
+from . import pharma
 from . import nutrient_profile as nutprof
 from . import nutrition
 from . import habits
@@ -377,6 +378,9 @@ class BodyEngine:
         self.immune_enabled = True
         self.nutrition_enabled = True
         self.habits_enabled = True
+        # v1.5.0：药物与药代动力学。放在免疫步之后、体温之前（退热要压住
+        # 本步免疫刚算出的致热驱动，抗病原体清除叠在感染曲线展开之后）。
+        self.pharma_enabled = True
         # 意外出血：每日发生概率（0 = 永不）。默认 0.03（约一月一次），
         # 单次上限 350 mL（<9% 血容量，I 级失血，不会休克）。
         self.bleed_accident_per_day = 0.03
@@ -454,6 +458,8 @@ class BodyEngine:
             blood.step(s, dt, bus=None, cycle_enabled=bool(self.cycle_enabled))
         if self.immune_enabled:
             immune.step(s, dt, self.rng)
+        if self.pharma_enabled:
+            pharma.step(s, dt)
         if self.nutrition_enabled:
             nutrition.step(s, dt, self.height_cm)
         self._thermo(dt)
