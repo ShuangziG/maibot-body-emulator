@@ -19,7 +19,7 @@
 
 四个页面都有共同的外壳：
 
-- **顶栏**：品牌区（标题 + 版本 / 生成时间 / 皮肤），右侧是跨页跳转按钮与「刷新」。
+- **顶栏**：品牌区（标题 + 版本 / 生成时间），右侧是跨页跳转按钮与「刷新」。
 - **错误条**：任一查询失败时显示「数据异常：<原因>」，不弹窗、不白屏。
 - **页脚**：数据来源与口径说明（步长、时间流速、步进异常；或统计与参考区间的出处）。
 
@@ -27,64 +27,21 @@
 + `_<page>_js.html`。**改页面要改源片段再构建**，直接改 `*.html` 会在下次构建时被覆盖：
 
 ```bash
-python -B webui/_build.py now       # 或 timeline / organs / vitals / all
+python -B webui/_build.py now       # 或 timeline / organs / vitals
 ```
 
 宿主的查询有两条硬约束，页面按此实现：单次响应不超过 **20000 个 JSON 元素**；
 同一时刻最多 **2 个 pending 请求**，所以四页都用串行队列依次发起查询。
 
-### 0.1 四种皮肤 × 明暗（v1.5.0）
+### 0.1 外观：只有一套版式
 
-外观由 `[ui] style` 一项决定，四套皮肤各有亮、暗两版：
+四个页面共用 `webui/_style.css` 一套变量：颜色、字体、圆角、分隔线全部取宿主的
+`--maibot-*`，宿主主题插件换肤时页面跟着变。插件自己**不提供**按页换肤 ——
+不注入 `data-skin`、没有 `webui_ui` 查询（开发期试过的四套皮肤没有进入正式版）。
 
-| `[ui] style` | 内部键 | 变量来源 | 观感 |
-|---|---|---|---|
-| `大字报`（默认） | `poster` | 自带 | 纸白 / 墨黑 / 红三色，巨型时钟，特粗分隔线；图表同色序列靠虚线区分 |
-| `监护仪` | `monitor` | 自带 | 深色仪表盘，等宽数字，体征卡带正常带游标 |
-| `暖纸手账` | `journal` | 自带 | 米色纸，圆角卡片，01–05 编号小节 |
-| `旧版手环` | `band` | 宿主 `--maibot-*` | 1.4.x 的原样外观，完全跟随宿主主题 |
+顶栏只显示「版本 · 生成时间」，不再有皮肤名。
 
-**明暗不单独配置**，跟随宿主：宿主切主题时给 `<html>` 加 `.dark` 并推 `maibot:context`，
-插件把皮肤与明暗落到 `.lb-root` 的 `data-skin` / `data-theme` 上，CSS 两套变量各写一份。
-换皮肤**不重排 DOM**，只换变量与图表配色，所以四个页面共用同一套结构。
-
-下面六张是同一天、同一份数据的三套皮肤 × 明暗对照（点击看原尺寸）：
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-light.png"><img src="images/webui-poster-light.png" width="440" alt="大字报 · 亮色"></a><br>
-      <sub><b>大字报 · 亮色</b> · 纸白底、黑体巨钟、特粗分隔线，体征 2×4 网格，异常项标红</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-dark.png"><img src="images/webui-poster-dark.png" width="440" alt="大字报 · 暗色"></a><br>
-      <sub><b>大字报 · 暗色</b> · 同一版式反相：黑底白字，红色仍只留给异常与图表</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-light.png"><img src="images/webui-monitor-light.png" width="440" alt="监护仪 · 亮色"></a><br>
-      <sub><b>监护仪 · 亮色</b> · 白底细线卡片、青色描边、等宽数字，像白天病房的监护屏</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-dark.png"><img src="images/webui-monitor-dark.png" width="440" alt="监护仪 · 暗色"></a><br>
-      <sub><b>监护仪 · 暗色</b> · 深色仪表盘，体征卡内画正常带与当前值游标</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-light.png"><img src="images/webui-journal-light.png" width="440" alt="暖纸手账 · 亮色"></a><br>
-      <sub><b>暖纸手账 · 亮色</b> · 米色纸、圆角卡片、01–05 编号小节，体征三列平铺</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-dark.png"><img src="images/webui-journal-dark.png" width="440" alt="暖纸手账 · 暗色"></a><br>
-      <sub><b>暖纸手账 · 暗色</b> · 深褐纸配同一套圆角卡片，夜间看不刺眼</sub>
-    </td>
-  </tr>
-</table>
-
-*图 0-1 … 图 0-6 · 三套皮肤 × 亮 / 暗。四页共用同一套皮肤变量；「旧版手环」不吃这些变量、
-直接沿用宿主配色，故不单独截图。*
+会话里的 `/body` 卡片是另一条线：它有四种版式，在 `[card] style` 里挑，见 **§7**。
 
 ---
 
@@ -307,14 +264,10 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
   不会让整页报错。
 - **查询预算**：单次响应控制在 20000 元素以内（`webui_history` 会按预算降采样）；
   页面用串行队列发起查询，避免撞上宿主「最多 2 个 pending」的限制。
-- **皮肤与明暗**：`[ui] style` 四套皮肤（大字报 / 监护仪 / 暖纸手账 / 旧版手环），
-  明暗跟随宿主（`<html>.dark` 与 `maibot:context` 两种信号都认），对照图见 **§0.1**。
-  三套新皮肤自带配色，旧版手环整套吃宿主 `--maibot-*`。根节点的 `color` / `background`
-  用 `!important` 压住宿主 `.maibot-page`（两者同为单类选择器，否则暗色宿主下文字会被染成白字）。
-  `webui/_skin_js.html` 在页面 js **之前**做四件事：给 `.lb-root` 与 `<html>` 挂 `data-skin` / `data-theme`；
-  把页面 js 里写死的 canvas 十六进制色换成当前皮肤的 `--series-*`（大字报再按序列加虚线）；
-  把顶栏 `#hdr-theme` 改写成「皮肤 · 风格 · 明暗」并用 `MutationObserver` 顶住页面回写；
-  皮肤或明暗真的变了才派一次带 `__lbSynthetic` 的 `maibot:context` 触发重绘（它自己的监听会忽略该事件，不会自激）。
+- **外观跟宿主**：页面只有一套版式，颜色、字体、圆角全取 `--maibot-*`，宿主换肤即跟着变；
+  插件不注入 `data-skin` / `data-theme`，也没有 `webui_ui` 这类按页取皮肤的查询（见 §0.1）。
+  根节点的 `color` / `background` 仍用 `!important` 压住宿主 `.maibot-page`
+  （两者同为单类选择器，否则暗色宿主下文字会被染成白字）。
 - **不联网**：页面内没有任何外链字体、图标或图片；所有图形都是内联 SVG 或 canvas。
 
 ---
@@ -325,13 +278,13 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 ## 7. 附：会话里的 `/body` 卡片
 
 上面四个是 WebUI 页面；`/body` 在聊天里发出的是另一张图。它和页面读同一份 `BodyState`，
-版式同样由 `[ui] style` 决定 —— v1.5.0 起四种。
+版式由 `[card] style` 决定 —— v1.5.0 起四种，网页不吃这一项。
 
 ### 7.1 旧版手环（`band`）
 
 1.4.x 的版式，`style = "旧版手环"` 时**原样输出、一字未改**：左边六个体征格子，右上大钟与天气，
-下面体感条、消化与睡眠，最底部月经周期。配色与尺寸仍在 `[card]` 段：`theme`（深色 / 浅色）、
-`size`（标准 / 紧凑）、`show_weather`。
+下面体感条、消化与睡眠，最底部月经周期。同一段里还有 `size`（标准 / 紧凑）与 `show_weather`；
+配色不再可配 —— 旧版手环固定深色（v1.5.0 删掉了 `theme`）。
 
 <img src="images/body-card-v2.png" width="460" alt="麦麦身体-健康手环卡片">
 
@@ -344,7 +297,7 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 取值层共用 `body/card_common.py`：只读快照、缺字段降级、不引任何外部资源；
 卡片 CSS 全部内联在文档里，所以脱离宿主也能渲染成图。
 
-| `[ui] style` | 内部键 | 卡片尺寸（标准 / 紧凑，宽×高） | 版式 |
+| `[card] style` | 内部键 | 卡片尺寸（标准 / 紧凑，宽×高） | 版式 |
 |---|---|---|---|
 | `大字报` | `poster` | 900×1800 / 780×1570 | 纸白墨黑，超大时钟，体征「六项实时」逐行，异常红字 |
 | `监护仪` | `monitor` | 900×1420 / 780×1240 | 深色仪表盘，ECG 示意波形，体征带正常带游标 |
@@ -352,8 +305,8 @@ python -B webui/_build.py now       # 或 timeline / organs / vitals / all
 
 （旧版手环是 900×1200，紧凑 780×980。）
 
-三套配色**固定**，`[card] theme` 只对旧版手环生效；`[card] size` 仍会切紧凑版
-（新风格靠 CSS `zoom` 缩到 780 宽，版式不重排）。`[ui] style` 写错或留空一律按 `大字报`。
+四种风格各自**自带配色**（旧版手环是原来那套深色）；`[card] size` 仍会切紧凑版
+（新风格靠 CSS `zoom` 缩到 780 宽，版式不重排）。`[card] style` 写错或留空一律按 `大字报`。
 
 <table>
   <tr>

@@ -46,7 +46,7 @@
 | 页面             | 内容 |
 |----------------| --- |
 | **💪麦麦此刻的身体**  | 身体时钟、8 项核心体征、8 项体感、状态自述、吃过什么、事件流、近 24 小时曲线、睡眠卡片（含整夜分期图） |
-| **⌚身体卡片**      | `/body` 在会话里发的那张图：三种新风格（**大字报 / 监护仪 / 暖纸手账**，各有固定配色）与旧版健康手环；风格在 `[ui] style` 里切，手环配色与尺寸在 `[card]` 里切 |
+| **⌚身体卡片**      | `/body` 在会话里发的那张图：四种版式（**大字报 / 监护仪 / 暖纸手账 / 旧版手环**）在 `[card] style` 里切，尺寸在 `[card] size` 里切 |
 | **💤体征与睡眠统计**  | 6 / 12 / 24 / 48 小时生理曲线、事件流、采样回放（四个区块均可收起），以及最近 7 夜逐夜分期图与日/周/月/年睡眠统计 |
 | **🍞内脏与食物库** | 实时 ECG 心电与 EEG 脑电仿真、29 个分组共 160 项指标、326 种食物库（可搜索 / 筛选 / 排序）、各餐段的候选菜单 |
 | **🏃‍血液与生活习惯** | 血容量与红细胞分账、血红蛋白与携氧、铁与血小板、白细胞三分类与炎症指标、膳食营养结构与质量分、16 项生活习惯判定 |
@@ -78,47 +78,11 @@
 
 <p align="center"><sub>点击任意一张看原尺寸；每一页的区块与字段说明见 <a href="docs/WebUI页面说明.md">WebUI 页面说明</a>。</sub></p>
 
-### 四种皮肤，各带明暗
+### 网页面板：跟着宿主主题走
 
-v1.5.0 起界面有自己的样子：`[ui] style` 一项同时管四个页面与 `/body` 卡片，
-`大字报`（默认）/ `监护仪` / `暖纸手账` / `旧版手环`。明暗不用单独配，跟着宿主的主题走。
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-light.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-light.png" width="420" alt="大字报 · 亮色"></a><br>
-      <sub><b>大字报 · 亮色</b> · 纸白底、黑体巨钟、特粗分隔线，异常项标红</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-dark.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-poster-dark.png" width="420" alt="大字报 · 暗色"></a><br>
-      <sub><b>大字报 · 暗色</b> · 同一版式反相，红色仍只留给异常与图表</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-light.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-light.png" width="420" alt="监护仪 · 亮色"></a><br>
-      <sub><b>监护仪 · 亮色</b> · 白底细线卡片、青色描边、等宽数字</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-dark.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-monitor-dark.png" width="420" alt="监护仪 · 暗色"></a><br>
-      <sub><b>监护仪 · 暗色</b> · 深色仪表盘，体征卡内画正常带与当前值游标</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-light.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-light.png" width="420" alt="暖纸手账 · 亮色"></a><br>
-      <sub><b>暖纸手账 · 亮色</b> · 米色纸、圆角卡片、01–05 编号小节</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-dark.png"><img src="https://raw.githubusercontent.com/ShuangziG/maibot-body-emulator/main/docs/images/webui-journal-dark.png" width="420" alt="暖纸手账 · 暗色"></a><br>
-      <sub><b>暖纸手账 · 暗色</b> · 深褐纸配同一套圆角卡片，夜里看不刺眼</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center"><sub>上面六张是「麦麦此刻的身体」页的同一份数据；四页共用同一套皮肤变量，点开看原尺寸。
-「旧版手环」直接沿用宿主配色，不单独截图。皮肤的取值、明暗跟随与图表配色见
-<a href="docs/WebUI页面说明.md">WebUI 页面说明 §0.1</a>。</sub></p>
+四个页面只有一套版式 —— 品牌区、体征卡、曲线与表格都吃宿主的 `--maibot-*` 变量，
+宿主的主题插件换肤，页面跟着变；插件自己不再提供按页换肤。
+页面的区块与字段说明见 [WebUI 页面说明](docs/WebUI页面说明.md)。
 
 
 ---
@@ -219,8 +183,8 @@ v1.5.0 起界面有自己的样子：`[ui] style` 一项同时管四个页面与
 </p>
 
 <p align="center"><sub>同一份状态的另外三种出图：<b>大字报</b>（纸白墨黑、六项体征逐行）/ <b>监护仪</b>（深色仪表盘、ECG 示意 + 游标）/
-<b>暖纸手账</b>（米色纸、圆角卡片、编号小节）。三种新风格配色固定，不吃 <code>[card] theme</code>；
-「紧凑」是整张按比例缩小，不重排。风格与网页共用 <code>[ui] style</code>。</sub></p>
+<b>暖纸手账</b>（米色纸、圆角卡片、编号小节）。四种版式都在 <code>[card] style</code> 里挑，各自自带配色；
+四种都是固定配色，旧版手环沿用原来的深色。「紧凑」是整张按比例缩小，不重排。网页不吃这一项，只有一套版式。</sub></p>
 
 `body_eat` 只在「允许聊天喂食」开启时进常驻工具表。关掉这一项，它会被降为 deferred（模型需要
 `tool_search` 才能发现，参数说明也不再占每次请求的上下文）——省下约 250 token/次，且不影响任何
@@ -453,7 +417,7 @@ v1.3.1 的常数校核见 **[文献校核](https://github.com/ShuangziG/maibot-b
 | [更新报告 v1.3.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.3.1.md) | 本版的改动、验证与边界 |
 | [更新报告 v1.4.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.4.0.md) | 血液/免疫/营养/习惯的机制、30 天验证与"哪些是估算" |
 | [更新报告 v1.4.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.4.1.md) | 时间线页改版、按夜留档与周/月/年统计的口径与验证 |
-| [更新报告 v1.5.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.5.0.md) | 四套皮肤、明暗跟随与三种 `/body` 卡片的做法与验证 |
+| [更新报告 v1.5.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.5.0.md) | `/body` 四种卡片版式的做法、`[ui]` 并入 `[card]` 的迁移与验证 |
 | [极端测试 v1.4.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/极端测试_v1.4.0.md) | 大失血 / 大量饮酒 / 急救闭环 / 多重应激四组场景与曲线 |
 | [酸碱与运动通气依据](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/酸碱与运动通气依据.md) | 为什么这样算（原理推导，普通使用不需要看） |
 | [参考文献](https://github.com/ShuangziG/maibot-body-emulator/blob/main/REFERENCES.md) | 实际查阅过的文献与取用内容 |
