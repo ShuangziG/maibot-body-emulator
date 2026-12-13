@@ -671,6 +671,28 @@ class BodyState:
     infection_roll_day: float = -1.0 # 上次掷易感骰子的日序
 
     # ==================================================================
+    # 药品与用药（v1.5.0 新增，见 body/pharma.py）
+    # ==================================================================
+    # 药代动力学：一室室 + 一阶吸收。隔室以药名（目录 id）为键、
+    # 相对剂量为值（1 剂 = 1.0），没有 mg/kg 深度建模。
+    drug_gut: dict = field(default_factory=dict)      # 胃肠道隔室（待吸收）
+    drug_plasma: dict = field(default_factory=dict)   # 血浆隔室（起效中）
+    drug_relief_fever: float = 0.0   # 当前退热幅度（℃，对症药的症状缓解）
+    drug_relief_sick: float = 0.0    # 当前不适缓解幅度（0-1）
+    drug_kill: float = 0.0           # 当前抗病原体清除强度（0-1，只对对症感染 >0）
+    drug_clearance: float = 1.0      # 药物清除系数：感染负荷剩余比例（持久累积，1 = 无清除）
+    # 久病成医（长期特质，随存档持久）：初始 75 = 自购找对率 75%；
+    # 找对 +1、找错/医院 +0.5，上限 100，自购成功率另封顶 95%。
+    med_proficiency: float = 75.0
+    med_self_ok: int = 0             # 自己找对药的累计次数
+    med_self_bad: int = 0            # 自己找错药的累计次数
+    med_doctor: int = 0              # 去医院开药的累计次数
+    med_order_route: str = ""        # 当前医嘱来源 hospital / self（空 = 无）
+    med_order_until: float = 0.0     # 当前医嘱到期仿真时刻
+    med_course_days: float = 0.0     # 当前医嘱疗程（天）
+    med_last_dose_t: float = 0.0     # 上一剂时刻
+
+    # ==================================================================
     # 膳食营养结构（v1.4.0 新增，见 body/nutrition.py）
     # ==================================================================
     # 当日账本：跨零点清零。评分的推荐量见 nutrition.RECOMMEND。
