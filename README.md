@@ -305,7 +305,7 @@
 
 ### 吃药联动（v1.5.0，学生插件）
 
-与 `shuangziG.mai-student` 的吃药管线已接通，职责划分对齐交接文档：
+与 `maibot-student-life` 的吃药管线已接通，职责划分对齐交接文档：
 **学生侧只报症状与执行每一剂，开不开药、开什么药、疗效怎么算全在身体侧。**
 
 | 接口 | 方向 | 作用 |
@@ -417,12 +417,12 @@ v1.4.0 新增四段，**默认全开**，各有独立开关：
 
 ## 十三、给其他插件的公开 API
 
-对外提供 14 个接口：`drunk_snapshot` / `log_drink` / `log_meal` / `get_state` / `get_clock` /
+对外提供 15 个接口：`drunk_snapshot` / `log_drink` / `log_meal` / `get_state` / `get_clock` /
 `list_foods` / `adjust_mood`，v1.5.0 新增的 `body_sensation`（八项体感 + 睡眠债 + 生病 +
 生理期）/ `apply_emotion`（情绪写入，预留通道）/ `log_exercise`（运动写入）/
 `report_environment`（室内外写入），以及 v1.5.0 新增的 `request_medication`（生病申请用药，
 身体决定开不开/开什么并回调学生侧下医嘱）/ `log_medication`（每剂进药代动力学）/
-`medication_snapshot`（只读：血药浓度 + 久病成医特质），供厨房、醉酒、日程、
+`medication_snapshot`（只读：血药浓度 + 久病成医特质）/ `wake_by_message`（v1.5.1 新增：被私聊消息叫醒并设置保持窗口），供厨房、醉酒、日程、
 情绪与学生类插件调用。签名、返回结构与单位契约见
 **[只读状态 API](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/只读状态API.md)**。
 
@@ -461,6 +461,7 @@ v1.3.1 的常数校核见 **[文献校核](https://github.com/ShuangziG/maibot-b
 | [更新报告 v1.4.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.4.1.md) | 时间线页改版、按夜留档与周/月/年统计的口径与验证 |
 | [更新报告 v1.5.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.5.0.md) | `/body` 四种卡片版式的做法、`[ui]` 并入 `[card]` 的迁移与验证 |
 | [更新报告 v1.5.0 · 药品与药代](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.5.0-药品与药代.md) | 药品与药代动力学、医院/自购两条就医路线、久病成医特质、学生插件吃药联动 |
+| [更新报告 v1.5.1](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/更新报告_v1.5.1.md) | WebUI 折叠区修复、wake_by_message 唤醒接口与合并发版说明 |
 | [极端测试 v1.4.0](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/极端测试_v1.4.0.md) | 大失血 / 大量饮酒 / 急救闭环 / 多重应激四组场景与曲线 |
 | [酸碱与运动通气依据](https://github.com/ShuangziG/maibot-body-emulator/blob/main/docs/酸碱与运动通气依据.md) | 为什么这样算（原理推导，普通使用不需要看） |
 | [参考文献](https://github.com/ShuangziG/maibot-body-emulator/blob/main/REFERENCES.md) | 实际查阅过的文献与取用内容 |

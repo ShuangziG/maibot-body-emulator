@@ -6,11 +6,12 @@
 
 ## 给其他插件的公开 API
 
-> 生理真值只在这里，表达交给下游插件。下面**十四个**接口都是 `@API(public=True)`，
+> 生理真值只在这里，表达交给下游插件。下面**十五个**接口都是 `@API(public=True)`，
 > 别的插件用 `api.call("<插件ID>.drunk_snapshot", ...)` 调用。
 > 16.1~16.7 是给功能性下游（厨房、醉酒）的；16.8~16.11 是 v1.5.0 新增、给日程与情绪类
 > 插件（日程与情绪类）的「体感出口（含睡眠债）+ 三个写入通道（情绪 / 运动 / 室内外）」。
 > 16.12~16.14 是 v1.5.0 新增的药品用药联动（学生插件吃药管线，见 `request_medication`）。
+> 16.15 是 v1.5.1 新增的消息唤醒接口（学生插件睡眠中收到目标私聊时调用）。
 
 ### 16.1 `drunk_snapshot()` — 只读
 
@@ -355,7 +356,7 @@ report_environment(indoor="室内")      # 字符串也收
 
 ```python
 request_medication(severity=0.42, scene="school", note="有点发烧，去医务室拿了药",
-                   source="shuangziG.mai-student", request_id="w88347...:ask")
+                   source="maibot-student-life", request_id="w88347...:ask")
 ```
 
 - **没病不开药**：身体判定没有活动性感染时返回 `accepted: false`（诊断必定正确）。
@@ -376,7 +377,7 @@ request_medication(severity=0.42, scene="school", note="有点发烧，去医务
 
 ```python
 log_medication(items=["退烧药"], stopped=False, note="饭后把退烧药吃了",
-               source="shuangziG.mai-student", request_id="w88347...:med")
+               source="maibot-student-life", request_id="w88347...:med")
 ```
 
 - 药名收目录名 / 别名 / 包含（"阿莫西林胶囊" 认得出阿莫西林）；认不出列进 `unknown`，不报错。
@@ -405,7 +406,20 @@ log_medication(items=["退烧药"], stopped=False, note="饭后把退烧药吃�
 - `effects.clearance` 是药物的持久清除系数（感染负荷剩余比例，1 = 没清掉），
   对症治疗期间持续下降，感染结束自动复位。
 
-### 16.15 契约
+### 16.15 `wake_by_message(hold_minutes=0.0, label="")` — 写入（v1.5.1）
+
+学生插件在睡眠中收到目标私聊消息时调用，用于立即唤醒身体；联动开启时宿主自己的消息拦截不会替学生侧唤醒，所以走这个公开接口。
+
+```python
+wake_by_message(hold_minutes=10.0, label="玩家私聊")
+```
+
+- `hold_minutes > 0` 时同时设置本次唤醒的保持分钟数（1~120），之后引擎沿用 `wake_pending` 窗口。
+- 身体已醒且不在唤醒保持中时返回 `ok=true, changed=false`；保持中再次调用会重置保持起点并返回 `extended=true`。
+- 强制睡眠且 `force_sleep_wakeable=false` 时返回 `ok=false`，不会强行叫醒。
+- 成功唤醒会把 `sleeping` 置为 `false`、`sleep_stage` 置为 `awake`、`sleep_depth` 归零，并返回唤醒前后的阶段与 `wake_count`。
+
+### 16.16 契约
 
 1. **单位固定**：`bac` = g/L，`chyme_alcohol` = g，`volume_ml` = mL，`world_t` = 秒（float，单调递增）。
 2. **幂等**：`log_drink` / `log_meal` / `apply_emotion` / `log_exercise` / `report_environment` /
@@ -562,4 +576,3 @@ log_medication(items=["退烧药"], stopped=False, note="饭后把退烧药吃�
 - **`night_key` 在结算时固化**：写进 `bout["night_key"]`,之后只读不算。它**不随 `clock_offset` 漂移而改变**（`sync_clock` 同步、重启按墙钟重对齐都会改 `clock_offset`，早期版本因此出现过「两夜并一夜」）。
 - **午睡判定**：`总时长 < min_bout_hours` **且** bout 起点不在夜间窗口（含前后 2 小时余量）→ 记午睡，只累加 `week_skipped`，不写 `sleep_bouts`、不写 `last_sleep_hours`、不结算睡眠债。
 - **存档迁移**：`BodyState.sleep_night_rule < 2` 的旧存档，在 `_restore()` 时会按 `sleep_bouts` 用新规则整体重建一次 nights（幂等），并把标记置为 2。
-

@@ -65,7 +65,7 @@ from .config import (
 )
 from .link import INDOOR_TTL, LifeLink, style_for_exercise
 
-PLUGIN_VERSION = "1.5.0"
+PLUGIN_VERSION = "1.5.1"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
@@ -3607,6 +3607,79 @@ class LifeBodyPlugin(MaiBotPlugin):
             "ignored": ignored,
         }
 
+    @API(name="wake_by_message", description="写入：外部消息把睡着的她叫醒，并保持一阵醒着；用于联动模式下的私聊唤醒", version="1", public=True)
+    async def wake_by_message(self, hold_minutes: float = 0.0, label: str = "",
+                              **kwargs: Any) -> dict[str, Any]:
+        """明确由外部插件（学生日程）请求的唤醒。
+
+        联动开启时身体不会自己响应聊天消息，所以这里不检查 wake_on_message；
+        调用方已经完成了私聊对象与睡眠状态的筛选。保持窗口由 wake_pending 维护，
+        窗口内再次调用只续期，不重复记一次醒来，也不清空整夜的睡眠分期进度。
+        """
+        del kwargs
+        if not self._ready or self._engine is None:
+            return {"ok": False, "version": 1, "error": "身体尚未就绪", "changed": False}
+
+        s = self._s
+        engine = self._engine
+        try:
+            hold = float(hold_minutes or 0.0)
+        except (TypeError, ValueError):
+            hold = 0.0
+        if hold > 0.0:
+            engine.wake_hold_minutes = max(1.0, min(120.0, hold))
+
+        if not bool(s.sleeping) and not bool(getattr(s, "wake_pending", False)):
+            return {
+                "ok": True, "version": 1, "changed": False, "extended": False,
+                "sleeping": False, "sleep_stage": str(getattr(s, "sleep_stage", "awake") or "awake"),
+                "wake_hold_minutes": float(engine.wake_hold_minutes),
+            }
+
+        if bool(getattr(s, "wake_pending", False)):
+            s.wake_since = float(s.t)
+            s.sleeping = False
+            s.sleep_stage = "awake"
+            return {
+                "ok": True, "version": 1, "changed": False, "extended": True,
+                "sleeping": False, "sleep_stage": "awake",
+                "wake_hold_minutes": float(engine.wake_hold_minutes),
+            }
+
+        if bool(getattr(s, "forced_sleep", False)) and not bool(
+                getattr(engine, "force_sleep_wakeable", True)):
+            return {
+                "ok": False, "version": 1, "changed": False, "extended": False,
+                "sleeping": True, "sleep_stage": str(getattr(s, "sleep_stage", "awake") or "awake"),
+                "wake_hold_minutes": float(engine.wake_hold_minutes),
+                "error": "强制睡眠中，叫不醒",
+            }
+
+        stage_before = str(getattr(s, "sleep_stage", "awake") or "awake")
+        forced = bool(getattr(s, "forced_sleep", False))
+        try:
+            if forced:
+                s.forced_sleep = False
+                s.forced_sleep_at = 0.0
+                engine._wake_up("message", label or "被硬叫醒（强撑着）")
+                s.energy = max(10.0, min(100.0, float(getattr(s, "energy", 0.0) or 0.0) - 12.0))
+            else:
+                engine._wake_up("message", label or "被私聊消息吵醒")
+            # 即刻生效：不能等下一拍 tick 才改 sleeping，否则 body_sensation 仍会读到睡着。
+            s.sleeping = False
+            s.sleep_stage = "awake"
+            s.sleep_depth = 0.0
+        except Exception as exc:  # noqa: BLE001 - 跨插件接口失败要回报而不是抛
+            return {"ok": False, "version": 1, "changed": False,
+                    "error": "%s: %s" % (type(exc).__name__, exc)}
+
+        return {
+            "ok": True, "version": 1, "changed": True, "extended": False,
+            "sleeping": False, "sleep_stage": "awake", "sleep_stage_before": stage_before,
+            "forced": forced, "wake_hold_minutes": float(engine.wake_hold_minutes),
+            "wake_count": int(getattr(s, "wake_count", 0) or 0),
+        }
+
     @API(name="log_exercise", description="写入：外部插件报告一次运动（种类 + 分钟数），交给身体自己的间歇模型跑", version="1", public=True)
     async def log_exercise(self, kind: str = "", minutes: float = 30.0,
                            request_id: str = "", note: str = "", source: str = "",
@@ -3757,7 +3830,7 @@ class LifeBodyPlugin(MaiBotPlugin):
     # 医院诊断必定正确、开药必定对症、医保后很便宜、不多开；
     # 自己找药按「久病成医」熟练度掷骰子，找错无疗效。
 
-    _STUDENT_PLUGIN_ID = "shuangziG.mai-student"
+    _STUDENT_PLUGIN_ID = "maibot-student-life"
 
     @staticmethod
     def _clamp01(value: Any) -> float:
