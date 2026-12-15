@@ -111,12 +111,14 @@
     .lb-cycle-wrap{flex-direction:column;align-items:flex-start}}
 
   /* ---- 可折叠区块（v1.4.1） ---- */
-  .lb-collapse-hd{display:inline-flex;align-items:center;gap:7px;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}
-  .lb-collapse-hd h2{margin:0;font-size:14px;font-weight:600;letter-spacing:.01em}
-  .lb-collapse-hd:hover h2{color:var(--lb-primary)}
-  .lb-caret{font-size:10px;color:var(--lb-muted);display:inline-block;transition:transform .15s;line-height:1}
-  .lb-collapsible[data-open="0"] .lb-caret{transform:rotate(-90deg)}
-  .lb-collapsible[data-open="0"] .lb-collapse-body{display:none}
+  /* ---- 手风琴（details/summary）：右侧向下 caret，展开旋转 180° ---- */
+  details.lb-card>summary{list-style:none;display:flex;align-items:center;gap:10px;cursor:pointer;flex-wrap:nowrap}
+  details.lb-card>summary::-webkit-details-marker{display:none}
+  details.lb-card>summary h2{margin:0}
+  details.lb-card>summary>.lb-card-sub:first-of-type{margin-left:auto}
+  details.lb-card>summary::after{content:"";flex:0 0 auto;margin-left:2px;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid var(--lb-muted);transform-origin:50% 50%;transition:transform .15s}
+  details.lb-card[open]>summary::after{transform:rotate(180deg)}
+  details.lb-card>summary:hover h2{color:var(--lb-primary)}
   /* ---- 睡眠统计（v1.4.1） ---- */
   .lb-tabs{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--lb-soft);margin-bottom:14px}
   .lb-tab{border:0;background:none;color:var(--lb-muted);font:inherit;font-size:13px;padding:5px 18px;border-radius:999px;cursor:pointer;transition:.15s}

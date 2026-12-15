@@ -17,7 +17,6 @@
     alert: '告警', critical: '危重', hospital: '送医'
   };
 
-  var COLLAPSE_KEY = 'mbe.timeline.collapse.v1';
   var STAGE_NAME = { deep: '深睡', light: '浅睡', rem: '快速眼动', awake: '清醒', nap: '零星小睡' };
   var TAB_NAME = { day: '日', week: '周', month: '月', year: '年' };
 
@@ -554,28 +553,16 @@
     }
   }
 
-  // ---------- 折叠区（记忆状态） ----------
-  function readCollapse() {
-    try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}') || {}; }
-    catch (e) { return {}; }
-  }
-  function writeCollapse(state) {
-    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(state)); } catch (e) { /* 隐私模式忽略 */ }
-  }
+  // ---------- 折叠区（每次加载默认收起，不记忆展开状态） ----------
   function redrawAll() {
     renderCharts();
     renderReplay();
     renderSleep();
   }
   function initCollapse() {
-    var saved = readCollapse();
     Array.prototype.forEach.call(document.querySelectorAll('details.lb-details'), function (d) {
-      var key = d.getAttribute('data-key') || '';
-      if (saved[key] !== undefined) d.open = !!saved[key];
+      d.open = false;
       d.addEventListener('toggle', function () {
-        var st = readCollapse();
-        st[key] = d.open;
-        writeCollapse(st);
         // 折叠时 canvas 的 clientWidth 为 0，展开后必须重画
         if (d.open) requestAnimationFrame(redrawAll);
       });
