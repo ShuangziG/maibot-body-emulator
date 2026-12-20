@@ -437,7 +437,8 @@
     box.className = 'lb-linkbar';
     // v1.3.2：l.provider 现在是「实际生效的引擎」，不再等于配置里那行字。
     // 配置写 weave 但实际连麦生活时，这里照样显示麦生活，不再骗人。
-    var linkName = (l.provider === 'weave') ? '麦织' : '麦生活';
+    var linkNames = { life: '麦生活', weave: '麦织', student: '麦麦学生' };
+    var linkName = linkNames[l.provider] || '未知插件';
     // 自动识别时标注来源，便于一眼分辨「自动探到的」与「手填的」。
     var provTag = '';
     if (l.provider_auto) {

@@ -542,7 +542,7 @@ def _extract_key_list(raw, limit: int = 6) -> list:
 
 
 async def decompose_menu(text: str, limit: int = 6, llm=None,
-                         timeout: float = 20.0) -> tuple:
+                         timeout: float = 20.0, force_llm: bool = False) -> tuple:
     """把一段「吃了什么」的文本拆成食物 key 列表。
 
     返回 (keys, source)，source 取值：
@@ -550,6 +550,10 @@ async def decompose_menu(text: str, limit: int = 6, llm=None,
       "llm"    —— 模型拆解成功（与关键词结果取并集）
       "alias+" —— 模型失败/超时，回落关键词结果
       "empty"  —— 文本为空
+
+    force_llm=True 时跳过「关键词认出两样就不调模型」的早退：
+    复合菜名（「西红柿鸡蛋面」）关键词只能捞到西红柿+鸡蛋，主食还
+    藏在「面」字里没露头，此时两样不代表拆干净，必须问模型。
 
     设计取舍：模型结果与关键词结果取并集，模型在前。模型容易漏掉文本里
     明明写着的具体名词（"一杯牛奶"只回 Milk 是对的，但"牛奶配油条"
@@ -564,7 +568,7 @@ async def decompose_menu(text: str, limit: int = 6, llm=None,
     if llm is None or not hasattr(llm, "generate"):
         return base, "alias"
     # 关键词已经认出两样以上，语义空间不大，省一次模型调用。
-    if len(base) >= 2:
+    if len(base) >= 2 and not force_llm:
         return base, "alias"
 
     keys_text = "\n".join(f"- {k}（{label}）" for k, label in _DECOMPOSE_KEYS)

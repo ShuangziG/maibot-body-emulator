@@ -53,7 +53,7 @@ class PluginSectionConfig(PluginConfigBase):
         json_schema_extra={"label": "启用插件", "order": 1},
     )
     config_version: str = Field(
-        default="1.5.0",
+        default="1.5.2",
         description="配置版本，请勿手动修改",
         json_schema_extra={"label": "配置版本", "disabled": True, "order": 0},
     )
@@ -612,11 +612,8 @@ class EmotionConfig(PluginConfigBase):
 
 
 class BloodConfig(PluginConfigBase):
-    """血液（v1.4.0）：血容量、红细胞生成、铁与血小板。
+    """血液：血容量、红细胞生成、铁与血小板。
 
-    血容量由血浆量与红细胞量共同决定。血浆量跟总体水走（守恒），
-    红细胞量是独立状态 —— 失血时红细胞要靠骨髓几周才能补回来，
-    混成一个量就表达不出"失血后 Hb 慢慢降、补液后反而被稀释"。
     """
 
     __ui_label__ = "血液"
@@ -660,10 +657,8 @@ class BloodConfig(PluginConfigBase):
 
 
 class ImmuneConfig(PluginConfigBase):
-    """免疫（v1.4.0）：白细胞三分类、感染-炎症-发热闭环、生病行为。
+    """免疫：白细胞三分类、感染-炎症-发热闭环、生病行为。
 
-    白细胞只建三类（中性粒/淋巴/单核）：不同病原的应答方向不同，
-    细菌升中性粒、病毒升淋巴；再往下的亚群对本模型没有增量。
     """
 
     __ui_label__ = "免疫"
@@ -703,12 +698,8 @@ class ImmuneConfig(PluginConfigBase):
 
 
 class PharmaConfig(PluginConfigBase):
-    """药品与药代动力学（v1.5.0）：常见药、血药浓度一室室模型、医院开药与自购找药。
+    """药品与药代动力学：常见药、血药浓度一室室模型、医院开药与自购找药。
 
-    疗效硬规则：抗病毒药只对病毒性感染有效、抗生素只对细菌性感染有效；
-    解热镇痛只压症状不改变病程。医院诊断必定正确、开的药必定对症、
-    医保后费用很低、不多开；自己找药按「久病成医」熟练度掷骰子，
-    失败会买错药（不对症、无疗效）。
     """
 
     __ui_label__ = "药品用药"
@@ -735,11 +726,8 @@ class PharmaConfig(PluginConfigBase):
 
 
 class NutritionConfig(PluginConfigBase):
-    """膳食营养结构（v1.4.0）：供能比、膳食纤维、钾钙铁维C、膳食质量分。
+    """膳食营养结构：供能比、膳食纤维、钾钙铁维C、膳食质量分。
 
-    推荐量取成年女性：蛋白 1.0 g/kg、脂肪供能 20%~30%、碳水 50%~65%、
-    纤维 25 g、钾 2000 mg、钙 800 mg、铁 18 mg、维C 100 mg、钠 <2000 mg。
-    评分口径参照 HEI-2015 的思路（对齐推荐量给分），不是自创阈值。
     """
 
     __ui_label__ = "膳食营养"
@@ -783,10 +771,8 @@ class NutritionConfig(PluginConfigBase):
 
 
 class HabitsConfig(PluginConfigBase):
-    """生活习惯（v1.4.0）：从状态反推，不是选项。
+    """生活习惯：从状态反推，判定结果只用于展示与提示注入。
 
-    16 项（9 正向 / 7 负向）全部由生理状态判定，**零副作用** ——
-    判定结果只用于展示与提示注入，不会反过来改变任何生理量。
     """
 
     __ui_label__ = "生活习惯"

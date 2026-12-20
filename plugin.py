@@ -65,7 +65,7 @@ from .config import (
 )
 from .link import INDOOR_TTL, LifeLink, style_for_exercise
 
-PLUGIN_VERSION = "1.5.1"
+PLUGIN_VERSION = "1.5.2"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
@@ -3229,32 +3229,58 @@ class LifeBodyPlugin(MaiBotPlugin):
         accepted: list[dict[str, Any]] = []
         rejected: list[dict[str, Any]] = []
         ratios: dict[str, float] = {}
+        pending_unknown: list[str] = []
         for entry in entries:
             token = str(entry.get("token") or "").strip()
             amount = entry.get("amount_g")
-            key, label = self._resolve_food(token)
-            if not key:
-                rejected.append({"label": token, "reason": "unknown_food"})
+            if not token:
                 continue
-            base = self._portion_base_grams(FOODS.get(key))
-            ratio = 1.0
-            estimated = amount is None
-            if amount is not None:
-                try:
-                    ratio = max(0.05, min(20.0, float(amount) / max(1.0, base)))
-                except (TypeError, ValueError):
-                    ratio = 1.0
-            ratio *= p_total
-            ratios[key] = ratios.get(key, 0.0) + ratio
-            accepted.append({
-                "key": key, "label": label,
-                "amount_g": amount,
-                "ratio": round(ratio, 3),
-                "estimated": estimated,
-            })
+            if token in FOODS and getattr(FOODS[token], "selectable", True):
+                keys = [token]
+            elif is_plain_food(token):
+                # 单一食材（「西红柿」「牛奶」、英文 key、唯一映射的具体菜）：
+                # 关键词一步到位，不值得为它调一次模型。
+                keys = parse_menu(token, limit=1)
+            else:
+                # 复合菜名（「西红柿鸡蛋面」「黑椒烤肉饭」）：旧实现退到
+                # parse_menu(limit=1)，长词优先只捞到第一样子料就把剩下的
+                # 整个截掉——一碗面只剩西红柿，米饭配菜凭空蒸发。改成送
+                # utils 模型拆整句（与聊天喂食 body_eat 同一条路）；模型
+                # 失败回落关键词结果，进食链路不因模型抖动而断。
+                got, _src = await decompose_menu(token, limit=4, llm=self.ctx.llm,
+                                                 force_llm=True)
+                keys = list(got)
+            if not keys:
+                pending_unknown.append(token)
+                continue
+            for j, key in enumerate(keys):
+                label = str(getattr(FOODS.get(key), "label", key))
+                base = self._portion_base_grams(FOODS.get(key))
+                ratio = 1.0
+                estimated = amount is None
+                if amount is not None:
+                    if j == 0:
+                        try:
+                            ratio = max(0.05, min(20.0, float(amount) / max(1.0, base)))
+                        except (TypeError, ValueError):
+                            ratio = 1.0
+                    else:
+                        # 克数只挂在第一样子料上，其余按一份估算——
+                        # 否则一份 180 g 会被复制成每样料各 180 g。
+                        estimated = True
+                ratio *= p_total
+                ratios[key] = ratios.get(key, 0.0) + ratio
+                accepted.append({
+                    "key": key, "label": label,
+                    "amount_g": amount if j == 0 else None,
+                    "ratio": round(ratio, 3),
+                    "estimated": estimated,
+                })
 
+        rejected.extend({"label": t, "reason": "unknown_food"} for t in pending_unknown)
         if not ratios:
-            return {"ok": False, "version": 1, "error": "没有可记账的食材", **empty, "rejected": rejected}
+            return {"ok": False, "version": 1, "error": "没有可记账的食材",
+                    **empty, "rejected": rejected}
 
         before_glucose = float(self._s.glucose)
         before_bac = float(getattr(self._s, "bac", 0.0) or 0.0)
@@ -4140,20 +4166,6 @@ class LifeBodyPlugin(MaiBotPlugin):
             return 100.0
 
     @staticmethod
-    def _resolve_food(token: str) -> tuple[str, str]:
-        """把外部插件传来的词解析成食物 key；解析不出返回 ("", "")。"""
-
-        t = str(token or "").strip()
-        if not t:
-            return "", ""
-        if t in FOODS and getattr(FOODS[t], "selectable", True):
-            return t, str(getattr(FOODS[t], "label", t))
-        guess = parse_menu(t, limit=1)
-        if guess:
-            key = guess[0]
-            return key, str(getattr(FOODS.get(key), "label", key))
-        return "", ""
-
     def _parse_meal_items(self, items: Any) -> list[dict[str, Any]]:
         """把 items 归一成 [{"token": str, "amount_g": float|None}]。"""
 
@@ -4722,9 +4734,24 @@ class LifeBodyPlugin(MaiBotPlugin):
             if k in FOODS and FOODS[k].selectable:
                 resolved.append(k)
                 continue
-            guess = parse_menu(k, limit=4)
-            if guess:
-                resolved.extend(g for g in guess if g not in resolved)
+            if is_plain_food(k):
+                guess = parse_menu(k, limit=4)
+                if guess:
+                    resolved.extend(g for g in guess if g not in resolved)
+                else:
+                    unknown.append(k)
+                continue
+            # 复合菜名（「西红柿鸡蛋面」）：与 log_meal 同一条路，强制送
+            # utils 模型拆整句——关键词认出两样不代表拆干净，主食可能还
+            # 藏在「面」字里（旧逻辑 parse 出 2 个 key 就收工，漏主食）。
+            got, src = await decompose_menu(k, limit=4, llm=self.ctx.llm,
+                                            force_llm=True)
+            if got:
+                resolved.extend(g for g in got if g not in resolved)
+                if src == "llm":
+                    self._get_logger().info(
+                        "喂食菜名经 utils 拆解：%s -> %s", k, combo_summary(got)
+                    )
             else:
                 unknown.append(k)
         # 认不出的（"红烧肉盖饭""番茄炒蛋"这种复合菜名），交给 utils 模型
