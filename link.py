@@ -64,7 +64,7 @@ WEAVE_ACTIVITY = {
     "travel": 0.45,
 }
 
-# ---- 学生插件（maibot-student-life）适配（2026-12-12）----
+# ---- 学生插件（maibot-mai-student）适配（2026-12-12）----
 # 第三个「日程来源」，与麦生活/麦织并列。它与另外两个的差别要先说清楚：
 #   1. 麦生活有 get_life_state + get_current_scene，麦织只有 get_life_status，
 #      学生插件 v0.1.0 **没有对外只读接口**。所以本文件是按下面 _pull_student
@@ -74,7 +74,7 @@ WEAVE_ACTIVITY = {
 #   2. 它的时段 kind 是 core/clock.py 的 KIND_*（class/break/meal/rest/study/
 #      sleep/free），另有 commute/exercise 这类**来源标签**，会被它自己归并进
 #      上面七个 kind，所以这张表只列七个，不列永远命中不到的来源标签。
-STUDENT_PLUGIN_ID = "maibot-student-life"
+STUDENT_PLUGIN_ID = "maibot-mai-student"
 
 STUDENT_ACTIVITY = {
     "sleep": 0.0,
@@ -170,7 +170,7 @@ class LifeLink:
         if p in ("auto", "自动", "any", "detect", "自动识别"):
             return "auto"
         if p.startswith("student") or p in ("学生", "mai-student", "maistudent", "麦麦学生",
-                                            "maibot-student-life", "student-life"):
+                                            "maibot-student-life", "student-life", "maibot-mai-student"):
             return "student"
         return "weave" if (p.startswith("weave") or p in ("麦织", "maiweave")) else "life"
 

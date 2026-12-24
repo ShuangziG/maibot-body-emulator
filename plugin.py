@@ -65,7 +65,7 @@ from .config import (
 )
 from .link import INDOOR_TTL, LifeLink, style_for_exercise
 
-PLUGIN_VERSION = "1.5.2"
+PLUGIN_VERSION = "1.5.3"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
@@ -3856,7 +3856,7 @@ class LifeBodyPlugin(MaiBotPlugin):
     # 医院诊断必定正确、开药必定对症、医保后很便宜、不多开；
     # 自己找药按「久病成医」熟练度掷骰子，找错无疗效。
 
-    _STUDENT_PLUGIN_ID = "maibot-student-life"
+    _STUDENT_PLUGIN_ID = "maibot-mai-student"
 
     @staticmethod
     def _clamp01(value: Any) -> float:
