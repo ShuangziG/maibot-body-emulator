@@ -4,6 +4,25 @@
 > 接口契约见 [只读状态 API](docs/只读状态API.md)，配置项见 [配置指南](docs/配置指南.md)。
 > 版本号遵循「只加字段不删字段」的兼容原则。
 
+## v1.5.3（2026-12-24）
+
+### 修复
+
+- **学生生活插件联动 ID 失效**：学生插件（麦麦生活-可能是学生）的插件 ID 已由
+  `maibot-student-life` 改为 `maibot-mai-student`，本插件原先写死旧 ID，导致按学生
+  ID 发出的跨插件调用全部落空。现将 `link.py` 的 `STUDENT_PLUGIN_ID` 与 `plugin.py`
+  的 `_STUDENT_PLUGIN_ID` 统一改为 `maibot-mai-student`，恢复三条链路：
+  - 日程状态拉取：`maibot-mai-student.get_life_state`；
+  - `provider = "auto"` 时的学生插件自动探测；
+  - 开药后向学生侧回调医嘱：`maibot-mai-student.set_medication`。
+
+### 升级须知
+
+- 配置里 `provider` 若填了旧的 `"maibot-student-life"` 仍可识别为 student 模式，同时新增支持填 `"maibot-mai-student"`。
+- 反向联动（学生侧调身体侧 `maibot-body-emulator.*`）的 ID 未变，不受影响；存档格式与接口字段无变化。
+
+---
+
 ## v1.5.2（2026-12-20）
 
 ### 修复
@@ -27,7 +46,7 @@
 - 对接方无需改动：按文档向 `log_meal` 发整句菜名现在就是推荐用法（见 只读状态API.md 16.5）。
 - 副作用：聊天里每报一个库里没有精确词条的复合菜名，会多一次 utils 轻量模型调用
   （失败 20 秒超时自动回落关键词，进食链路不会断）。
-- **WebUI 联动名称修复**：学生插件的显示名改为“麦麦学生”，不再误显示为“麦生活”。
+- **WebUI 联动名称修复**：学生插件的显示名改为“麦麦学生”，不再误显示为“麦生活”
 
 ---
 
