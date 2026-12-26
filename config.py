@@ -53,7 +53,7 @@ class PluginSectionConfig(PluginConfigBase):
         json_schema_extra={"label": "启用插件", "order": 1},
     )
     config_version: str = Field(
-        default="1.5.3",
+        default="1.5.4",
         description="配置版本，请勿手动修改",
         json_schema_extra={"label": "配置版本", "disabled": True, "order": 0},
     )
@@ -363,9 +363,9 @@ class RescueConfig(PluginConfigBase):
 
 
 class LinkConfig(PluginConfigBase):
-    """与日程插件（麦生活 / 麦织 / 新日程插件）联动。关闭时本插件独立运行。
+    """与日程插件（麦生活 / 麦织 / 麦麦生活-可能是学生）联动。关闭时本插件独立运行。
 
-    联动对象默认由 auto 自动识别，不必手填 life / weave；启用联动后需要重启一次
+    联动对象默认由 auto 自动识别，不必手填 life / weave / student；启用联动后需要重启一次
     MaiBot 本体才会真正开始拉取。
     """
 
@@ -376,7 +376,7 @@ class LinkConfig(PluginConfigBase):
     enabled: bool = Field(
         default=False,
         description=(
-            "总开关：开启后才与日程插件（麦生活 / 麦织 / 新日程插件）联动。关闭时两边互不影响，"
+            "总开关：开启后才与日程插件（麦生活 / 麦织 / 麦麦生活-可能是学生）联动。关闭时两边互不影响，"
             "身体按自己的时钟独立运行。默认关闭，避免在没装日程插件时白跑联动逻辑"
         ),
         json_schema_extra={"label": "启用联动", "group": "连接", "order": 2},
@@ -389,10 +389,8 @@ class LinkConfig(PluginConfigBase):
             "不必再操心装的是哪一个；两个都装时优先麦生活；一个都没探测到时每 5 分钟重试，"
             "所以日程插件晚于身体插件启动也能自动接上。\n"
             "life：只用麦生活（mai-life）；weave：只用麦织（MaiWeave）；\n"
-            "student：只用新日程插件（尚未发布）。\n"
-            "它还没有对外只读接口，选它时作息拉不到、面板会如实显示\n"
-            "「取不到状态」；它实现 get_life_state 之后无需改动本插件即可接上。\n"
-            "手动填 life/weave 时严格按填写值执行，填错不会被静默切换，"
+            "student：麦麦生活-可能是学生。\n"
+            "手动填 life/weave/student 时严格按填写值执行，填错不会被静默切换，"
             "「麦麦此刻的身体」顶部状态栏会如实显示「取不到状态」而不是假装连上。"
         ),
         json_schema_extra={"label": "日程引擎（默认自动，一般不用改）", "group": "连接", "order": 0},
@@ -425,7 +423,7 @@ class LinkConfig(PluginConfigBase):
         default=False,
         description=(
             "时钟对齐：以日程插件的环境时间为准，避免两边对「现在几点」判断不一致。"
-            "麦生活与新日程插件支持，麦织不支持（它没有环境快照接口）。"
+            "麦生活与麦麦生活-可能是学生支持，麦织不支持（它没有环境快照接口）。"
             "关闭时身体用自己的仿真时钟"
         ),
         json_schema_extra={"label": "时钟对齐", "group": "同步开关", "order": 3},

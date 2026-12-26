@@ -65,7 +65,7 @@ from .config import (
 )
 from .link import INDOOR_TTL, LifeLink, style_for_exercise
 
-PLUGIN_VERSION = "1.5.3"
+PLUGIN_VERSION = "1.5.4"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
@@ -4165,7 +4165,6 @@ class LifeBodyPlugin(MaiBotPlugin):
         except (TypeError, ValueError):
             return 100.0
 
-    @staticmethod
     def _parse_meal_items(self, items: Any) -> list[dict[str, Any]]:
         """把 items 归一成 [{"token": str, "amount_g": float|None}]。"""
 

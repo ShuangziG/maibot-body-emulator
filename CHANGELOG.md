@@ -4,6 +4,38 @@
 > 接口契约见 [只读状态 API](docs/只读状态API.md)，配置项见 [配置指南](docs/配置指南.md)。
 > 版本号遵循「只加字段不删字段」的兼容原则。
 
+## v1.5.4（2026-12-27）
+
+### 修复
+
+- **`log_meal` 执行必崩，外部喂饭全被丢弃**：`plugin.py` 的 `_parse_meal_items`
+  被加了 `@staticmethod` 却保留 `(self, items)` 签名，宿主侧调用
+  `self._parse_meal_items(items)` 时 `items` 被当成 `self` 吃掉，运行时抛
+  `missing 1 required positional argument: 'items'`。后果是每一条外部 `log_meal`
+  都执行异常、这一顿饭被丢弃：服务器日志实锤 12-25 与 12-26 的 07 / 12 / 18
+  三餐结算时刻各崩一次，学生侧 12-26 18:17:44 结算的晚饭从未进身体（Dashboard
+  晚饭档无进食、状态一直「饿了」）。现已去掉 `@staticmethod`、恢复普通实例方法，
+  函数体不依赖实例状态，行为与设计一致。
+- **补回归测试**：新增 `tests/test_log_meal_parse.py`（10 项）。因 `plugin.py`
+  依赖 `maibot_sdk` 无法在单测环境导入，按 `test_history_payload.py` 的先例用
+  ast 直接审源码：守卫 `_parse_meal_items` 签名（不许再挂 `@staticmethod`、
+  形参必须是 `(self, items)`）与 `log_meal` 调用点实参，并把函数本体抽出真实
+  执行，覆盖逗号分隔字符串、菜名列表、dict 列表、单 dict、非法输入五种写法。
+
+### 联动说明
+
+- 配置文案对齐：`config.py` 时钟对齐说明与 README 联动章节里残留的
+  「新日程插件」旧说法、「与 `maibot-student-life` 的吃药管线」旧 ID，统一改为
+  「麦麦生活-可能是学生」（`maibot-mai-student`）。纯文案与注释，功能不变。
+
+### 升级须知
+
+- 存档格式、接口字段、配置结构均无变化，直接替换插件目录重启即可。
+- 修复生效前，学生侧每餐结算的进食都不会进身体；升级后无需补账，身体按后续
+  餐点正常记账。
+
+---
+
 ## v1.5.3（2026-12-24）
 
 ### 修复
