@@ -117,9 +117,10 @@
 > `mood_valence`（瞬时情绪效价 -100~+100）。三者与 `depression`（长期心境）不同：
 > 前两者是当场感受，`mood_valence` 写入后自然衰减。
 >
-> **v1.3.1 起**另有 `mood_tone`（心境底色 −60~+40，**只读**）：由身体状态（精力、昨夜睡眠、
+> **v1.3.1 起**另有 `mood_tone`（心境底色 −60~+40）：由身体状态（精力、昨夜睡眠、
 > 睡眠债、疼痛、应激累积、经前负荷、口渴饥饿）驱动的慢变量，时间常数 4 小时。
-> 它解释"两次对话之间情绪不是一条 0 直线"——写入接口**不能**直接改它。
+> 它解释"两次对话之间情绪不是一条 0 直线"——写入接口不设它的绝对值；
+> **v1.5.5 起** `apply_emotion` 支持 `tone_delta` 写入增量，写入后仍按 4 小时向生理底色回落。
 > 同时 `mood_valence` 的衰减时间常数由 6 分钟放宽到 **20 分钟**（一句话的影响该覆盖几轮对话）。
 
 > **v1.4.0 起**追加 18 个只读字段（原有字段的语义与量纲不变）：
@@ -150,7 +151,7 @@
 | 层次 | 字段 | 写入参数 | 持续多久 |
 |---|---|---|---|
 | 长期心境 | `depression` | `depression_delta` / `depression_add` | 几天（由应激累积） |
-| 心境底色 | `mood_tone`（v1.3.1） | **无写入参数（只读）** | 4 小时（由身体状态驱动） |
+| 心境底色 | `mood_tone`（v1.3.1） | `tone_delta`（v1.5.5 起，增量写入，默认不改） | 4 小时（主要由身体状态驱动） |
 | 当场压力 | `stress` | `stress_delta` / `stress_add` / `mood_delta` | 约 15 分钟 |
 | 当场情绪 | `mood_valence` | **`valence`（v1.3.0 新增）** | 约 20 分钟自衰减（v1.3.1 由 6 分钟放宽） |
 
@@ -265,6 +266,7 @@ apply_emotion(emotion={"valence": 20, "arousal": 70})          # 字典通道
 | `intensity` | 0~2（默认 1） | 力度系数，表达「同向但更轻 / 更重」 |
 | `stress_delta` | ±20 | 压力增量，直接加到 `stress` |
 | `depression_delta` | ±20 | 长期心境增量，直接加到 `depression` |
+| `tone_delta` | ±16（默认 0） | 心境底色 `mood_tone` 增量（v1.5.5 起），目标范围 −60~+40，写入后按 4 小时自然回落 |
 | `label` / `reason` / `source` | 字符串 | 回显，便于审计是哪个事件写的 |
 | `request_id` | 字符串 | 幂等键：同一条消息重试只生效一次，第二次返回 `duplicate: true` |
 | `emotion` | dict | **预留通道**，见下 |
@@ -273,7 +275,7 @@ apply_emotion(emotion={"valence": 20, "arousal": 70})          # 字典通道
 
 ```json
 {"ok": true, "version": 1, "request_id": "e-1",
- "applied": {"valence": 30.0, "stress_delta": 5.0, "depression_delta": 0.0},
+ "applied": {"valence": 30.0, "stress_delta": 5.0, "depression_delta": 0.0, "tone_delta": 0.0},
  "state": {"mood_valence": 30.0, "stress": 25.0, "depression": 2.0,
            "euphoria": 6.1, "dysphoria": 1.4, "mood_tone": -3.2},
  "label": "月考排名下滑", "reason": "", "source": "calendar-plugin",
@@ -285,14 +287,14 @@ apply_emotion(emotion={"valence": 20, "arousal": 70})          # 字典通道
 写增量则「她因为这件事高兴了一点」与「然后照常褪去」两条逻辑都成立。
 
 **「预留」的含义**：`emotion` 是字典通道，认得出的键（`valence` / `intensity` /
-`stress_delta` / `depression_delta` / `label` / `reason` / `source`）并入同名参数；
+`stress_delta` / `depression_delta` / `tone_delta` / `label` / `reason` / `source`）并入同名参数；
 **认不出的键原样列进 `ignored`**，不报错、也不猜它的意思。以后你的情绪模型加维度时，
 先把整包发过来——`ignored` 就是不生效的那几维，这边接住之前不会假装接住了。
 
 - `NaN` / `inf` 一律按 0 处理（否则 `min/max` 钳位会把它变成 +100，一句话顶满情绪）。
 - 累加而不是覆盖：一轮对话里多个分句各判一次不会互相覆盖。
-- 情绪三层各有时间尺度：`depression`（几天）> `mood_tone`（4 小时，只读）>
-  `stress`（15 分钟）> `mood_valence`（20 分钟，自衰减）。
+- 情绪三层各有时间尺度：`depression`（几天）> `mood_tone`（4 小时，主要由身体状态驱动，
+  也可增量写入）> `stress`（15 分钟）> `mood_valence`（20 分钟，自衰减）。
 
 ### 16.10 `log_exercise(kind, minutes, ...)` — 写入（v1.5.0）
 

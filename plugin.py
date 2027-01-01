@@ -65,7 +65,7 @@ from .config import (
 )
 from .link import INDOOR_TTL, LifeLink, style_for_exercise
 
-PLUGIN_VERSION = "1.5.4"
+PLUGIN_VERSION = "1.5.5"
 H2S = 3600.0
 SAVE_FILE = "body_state.json"
 
@@ -3532,6 +3532,7 @@ class LifeBodyPlugin(MaiBotPlugin):
                             stress_delta: float = 0.0, depression_delta: float = 0.0,
                             label: str = "", reason: str = "", source: str = "",
                             request_id: str = "", emotion: Any = None,
+                            tone_delta: float = 0.0,
                             **kwargs: Any) -> dict[str, Any]:
         """把一段情绪状态写进身体。
 
@@ -3545,12 +3546,14 @@ class LifeBodyPlugin(MaiBotPlugin):
           intensity         0~2 的力度系数，用来表达「同向但更轻 / 更重」
           stress_delta      压力增量，夹在 ±20（与 adjust_mood 同一上限）
           depression_delta  长期心境增量，夹在 ±20
+          tone_delta        心境底色 mood_tone 增量，夹在 ±16（范围 -60~+40），
+                            加上后由引擎按 4 小时时间常数自然向生理底色回落
           label / reason    回显，便于审计是哪个事件写的
           request_id        幂等键：同一条消息重试只生效一次
 
         「预留」的含义：emotion 是一个**字典通道**，认得出的键
-        （valence / intensity / stress_delta / depression_delta / label /
-        reason / source）会并入同名参数；认不出的键原样列进 ignored，
+        （valence / intensity / stress_delta / depression_delta / tone_delta /
+        label / reason / source）会并入同名参数；认不出的键原样列进 ignored，
         不报错、也不猜它的意思。以后对方的情绪模型加维度时，先把整包发过来，
         这边再决定要不要接 —— 接住之前不会假装已经接住了。
         """
@@ -3569,7 +3572,7 @@ class LifeBodyPlugin(MaiBotPlugin):
             return x if math.isfinite(x) else 0.0
 
         known = ("valence", "intensity", "stress_delta", "depression_delta",
-                 "label", "reason", "source")
+                 "tone_delta", "label", "reason", "source")
         payload: dict[str, Any] = {}
         ignored: list[str] = []
         if isinstance(emotion, dict):
@@ -3587,6 +3590,7 @@ class LifeBodyPlugin(MaiBotPlugin):
             0.0, min(2.0, _num(payload.get("intensity", intensity)) or 1.0))
         ds = max(-20.0, min(20.0, _num(payload.get("stress_delta", stress_delta))))
         dd = max(-20.0, min(20.0, _num(payload.get("depression_delta", depression_delta))))
+        dtone = max(-16.0, min(16.0, _num(payload.get("tone_delta", tone_delta))))
         val = max(-100.0, min(100.0, val))
         lbl = str(payload.get("label", label) or "")[:80]
         rsn = str(payload.get("reason", reason) or "")[:160]
@@ -3602,6 +3606,9 @@ class LifeBodyPlugin(MaiBotPlugin):
                 # 累加而不是覆盖：一轮对话可能有多个分句各判一次情绪
                 s.mood_valence = max(-100.0, min(100.0,
                                                  float(getattr(s, "mood_valence", 0.0) or 0.0) + val))
+            if dtone:
+                s.mood_tone = max(-60.0, min(40.0,
+                                             float(getattr(s, "mood_tone", 0.0) or 0.0) + dtone))
         except Exception as exc:  # noqa: BLE001 - 跨插件接口不得把异常抛回去
             return {"ok": False, "version": 1, "error": f"{type(exc).__name__}: {exc}"[:200]}
 
@@ -3616,6 +3623,7 @@ class LifeBodyPlugin(MaiBotPlugin):
                 "valence": round(val, 2),
                 "stress_delta": round(ds, 2),
                 "depression_delta": round(dd, 2),
+                "tone_delta": round(dtone, 2),
             },
             "state": {
                 "mood_valence": round(float(getattr(s, "mood_valence", 0.0) or 0.0), 2),
